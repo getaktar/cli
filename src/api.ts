@@ -34,9 +34,18 @@ export type Status = {
   outputFormat: OutputFormat;
 };
 
+/**
+ * What kind of storage a destination is (Aktar for Mac 0.23.0 / desktop
+ * 0.17.0 and later; older apps only had S3, so the client fills in "s3").
+ * Kept open, so a kind a newer app adds passes through as it is.
+ */
+export type DestinationKind = "s3" | "webdav" | "sftp" | (string & {});
+
 export type Destination = {
   id: string;
   name: string;
+  kind: DestinationKind;
+  /** The preset ("cloudflareR2", "webdav", "sftp"...); `kind` says what storage it is. */
   provider: string;
   providerName: string;
   bucket: string;
@@ -45,6 +54,36 @@ export type Destination = {
   /** The file types and extensions an upload without a destination goes here for (Mac 0.14.0 / Windows 0.7.0). */
   useFor?: { kinds: string[]; extensions: string[] } | null;
 };
+
+/** What only some kinds of storage can do; the app answers 409 when one can't. */
+export type Capability = "temporaryLinks" | "expiryRules" | "fileRequests";
+
+/** Kinds known to lack temporary links, Delete after and file requests (docs/storage-backends.md). */
+const PLAIN_KINDS: Record<string, string> = { webdav: "WebDAV", sftp: "SFTP" };
+
+/**
+ * Whether a destination can do `capability`. Only S3 can do any of them;
+ * a kind this client doesn't know yet is left to the app to refuse.
+ */
+export function supports(destination: Pick<Destination, "kind">, _capability: Capability): boolean {
+  return !(destination.kind in PLAIN_KINDS);
+}
+
+/** "WebDAV", "SFTP", "S3", or the kind itself, for messages. */
+export function kindName(kind: DestinationKind): string {
+  return PLAIN_KINDS[kind] ?? (kind === "s3" ? "S3" : kind);
+}
+
+/** "a WebDAV", "an SFTP", "an S3": the kind's name with its article, for messages. */
+export function aKindName(kind: DestinationKind): string {
+  const name = kindName(kind);
+  return `${/^(S|[AEIOU])/i.test(name) && !/^(s[aeiouy]|u)/i.test(name) ? "an" : "a"} ${name}`;
+}
+
+/** Every destination has `kind`: older apps leave it out, and they only had S3. */
+function withKind(destination: Omit<Destination, "kind"> & { kind?: string | null }): Destination {
+  return { ...destination, kind: typeof destination.kind === "string" && destination.kind ? destination.kind : "s3" };
+}
 
 export type Upload = {
   id: string;
@@ -134,6 +173,12 @@ export type ErrorKind =
   | "unauthorized"
   /** Whatever answers on the port couldn't prove it's Aktar (or has another token), so the token wasn't sent. */
   | "unverified"
+  /**
+   * HTTP 409: the destination can't do what was asked (its kind has no
+   * temporary links or Delete after, no link shortener is set up...), or the
+   * upload was cancelled in Aktar. The message says which, in one line.
+   */
+  | "conflict"
   /** Aktar answered with an error of its own (storage, validation...). */
   | "request-failed";
 
@@ -216,7 +261,7 @@ export class Client {
   }
 
   async destinations() {
-    return (await this.request<{ destinations: Destination[] }>("GET", "destinations")).destinations;
+    return (await this.request<{ destinations: Destination[] }>("GET", "destinations")).destinations.map(withKind);
   }
 
   async uploads(query: { query?: string; destinationId?: string; limit?: number } = {}) {
@@ -390,7 +435,8 @@ export class Client {
               // Not JSON; fall back to the status code below.
             }
             const message = (payload as { error?: string }).error ?? `Aktar responded with HTTP ${status}.`;
-            reject(new AktarError(status === 401 ? "unauthorized" : "request-failed", message, status));
+            const kind = status === 401 ? "unauthorized" : status === 409 ? "conflict" : "request-failed";
+            reject(new AktarError(kind, message, status));
           });
         },
       );

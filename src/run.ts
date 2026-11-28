@@ -3,12 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import { AktarError, Client, DEFAULT_PORT, type Destination, type OutputFormat, type Upload } from "./api.js";
+import { AktarError, Client, DEFAULT_PORT, aKindName, supports, type Destination, type OutputFormat, type Upload } from "./api.js";
 import { configPath, loadConnection, parsePort, removeConnection, saveConnection } from "./config.js";
 import { DEFAULT_MAX_LINK_MINUTES, mcpRoots, serveMCP } from "./mcp.js";
 import { encodeQR, qrPNG, qrText } from "./qr.js";
 
-export const VERSION = "0.6.0";
+export const VERSION = "0.7.0";
 
 /** What `run` talks to, so tests can pass their own. */
 export type IO = {
@@ -39,7 +39,7 @@ Usage:
   aktar login [--token <token>]      Save the token from Aktar's Settings > Integrations
   aktar logout                       Forget the saved token
   aktar status                       Check the connection to Aktar
-  aktar destinations                 List destinations
+  aktar destinations                 List destinations and their kind of storage (s3, webdav, sftp)
   aktar history [search]             List recent uploads
   aktar mcp [options]                Run an MCP server on stdio, for AI agents (Claude, Cursor, VS Code...)
   aktar skill                        Print the agent skill (SKILL.md) that teaches agents to use aktar
@@ -49,7 +49,7 @@ Upload options:
   -f, --format <format>        url (default), markdown, html or custom (your template in Aktar)
       --name <name>            Upload one file under this name (keeps its extension if <name> has none)
       --folder <path>          Keep the file name and upload into this folder
-      --expires <days>         Delete after 1, 7, 14 or 30 days (needs Aktar's auto-delete rules)
+      --expires <days>         Delete after 1, 7, 14 or 30 days (S3 destinations with Aktar's auto-delete rules)
       --short                  Make a short link, even if the destination's rules would skip it
       --no-short               Don't make a short link this time
       --qr                     Also print a QR code of each link
@@ -168,7 +168,7 @@ export async function run(argv: string[], io: IO): Promise<number> {
     if (error instanceof AktarError) {
       err(`aktar: ${plain(error.message)}`);
       if (error.kind === "unauthorized") err("The token doesn't match Aktar's anymore. Run aktar login again.");
-      return error.kind === "request-failed" ? EXIT.failed : EXIT.connection;
+      return error.kind === "request-failed" || error.kind === "conflict" ? EXIT.failed : EXIT.connection;
     }
     err(`aktar: ${plain((error as Error).message)}`);
     return EXIT.failed;
@@ -242,7 +242,9 @@ async function upload(files: string[], options: Options, io: IO, out: (t: string
   }
 
   const aktar = await client(options, io);
-  const destinationId = options.destination ? (await findDestination(aktar, options.destination)).id : undefined;
+  const destination = options.destination ? await findDestination(aktar, options.destination) : undefined;
+  if (destination && expires && !supports(destination, "expiryRules")) throw new UsageError(noExpiryMessage(destination));
+  const destinationId = destination?.id;
 
   if (options.clipboard) {
     const uploaded = await aktar.uploadClipboard({ destinationId, expires, short });
@@ -271,7 +273,7 @@ async function upload(files: string[], options: Options, io: IO, out: (t: string
     } catch (error) {
       if (showProgress) io.stderr.write("\r\u001b[2K");
       // Can't reach Aktar at all: the rest would fail the same way.
-      if (error instanceof AktarError && error.kind !== "request-failed") throw error;
+      if (error instanceof AktarError && error.kind !== "request-failed" && error.kind !== "conflict") throw error;
       failures += 1;
       err(`aktar: ${file}: ${plain((error as Error).message)}`);
     }
@@ -377,6 +379,11 @@ const useColor = (io: IO) => Boolean(io.stdout.isTTY) && !io.env.NO_COLOR;
  */
 export function plain(text: string, { lines = false } = {}): string {
   return text.replace(lines ? /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g : /[\u0000-\u001f\u007f-\u009f]/g, "?");
+}
+
+/** Why --expires doesn't apply to a destination whose kind has no Delete after. */
+function noExpiryMessage(destination: Destination) {
+  return `"${destination.name}" is ${aKindName(destination.kind)} destination, which can't delete files after a while, so --expires doesn't work with it.`;
 }
 
 async function findDestination(aktar: Client, wanted: string): Promise<Destination> {
@@ -545,7 +552,7 @@ async function status(options: Options, io: IO, out: (t: string) => void) {
   }
   const selected = all.find((destination) => destination.id === info.defaultDestinationId);
   out(`${plain(info.app)} ${plain(info.version)} (build ${plain(info.build)}) on port ${aktar.connection.port}`);
-  out(`Destination: ${selected ? plain(`${selected.name} (${selected.providerName}, ${selected.bucket})`) : "none"}`);
+  out(`Destination: ${selected ? plain(`${selected.name} (${[selected.providerName, selected.bucket].filter(Boolean).join(", ")})`) : "none"}`);
   out(`Config: ${configPath(io.env)}`);
   return EXIT.ok;
 }
@@ -558,7 +565,9 @@ async function destinations(options: Options, io: IO, out: (t: string) => void) 
   }
   if (all.length === 0) out("No destinations yet. Add one in Aktar's Settings.");
   for (const destination of all) {
-    out(plain(`${destination.isDefault ? "*" : " "} ${destination.name}  ${destination.providerName}  ${destination.bucket}  ${destination.id}`));
+    // WebDAV destinations have no bucket; SFTP ones keep their base folder there.
+    const where = destination.bucket || "-";
+    out(plain(`${destination.isDefault ? "*" : " "} ${destination.name}  ${destination.kind}  ${destination.providerName}  ${where}  ${destination.id}`));
   }
   return EXIT.ok;
 }

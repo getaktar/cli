@@ -63,7 +63,7 @@ aktar upload talk.pdf --short               # a short link from the destination'
 aktar upload photo.jpg --json               # full details as JSON
 
 aktar status                                # which Aktar and destination you're connected to
-aktar destinations                          # list destinations (* marks the selected one)
+aktar destinations                          # list destinations and their kind (* marks the selected one)
 aktar history invoice -n 5                  # search recent uploads
 aktar replace 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1 v2.png  # new file, same link
 aktar replace docs/guide.pdf guide.pdf -d Docs  # replace a key in a destination's bucket
@@ -75,6 +75,8 @@ aktar short 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1  # a short link for an upload i
 Without `-d`, files go to the destination selected in Aktar's menu bar. Uploads show up in Aktar's history like any other.
 
 `--format` chooses what's printed: `url` (default), `markdown`, `html`, or `custom` (your template from Aktar). `--expires` takes 1, 7, 14 or 30 days and needs Aktar's auto-delete rules on that destination; without it, files are kept.
+
+Each destination has a kind of storage: `s3` (Cloudflare R2, Amazon S3, Backblaze B2, MinIO and other S3-compatible storage), `webdav` (Aktar for Mac 0.23.0 / Windows and Linux 0.17.0 and later) or `sftp` (a later Aktar); older apps only have `s3`. `aktar destinations` shows it next to the provider, and `--json` has it as `kind`. WebDAV and SFTP destinations can't delete files after a while or make temporary links, so `aktar upload -d <destination> --expires` is refused for them before anything is uploaded. When Aktar itself turns a request down because the destination can't do it (HTTP 409), `aktar` prints Aktar's message on one line and exits 1.
 
 `--name` uploads a single file under another name: it's what `{filename}` and `{ext}` in the destination's path template become, and what Aktar's history shows. If the name has no extension, the file's own is added (`--name cover` uploads `IMG_4021.jpg` as `cover.jpg`); if it has one, it's used as given. With `--folder`, it's the name inside the folder.
 
@@ -178,9 +180,9 @@ Without a global install, use `"command": "npx", "args": ["-y", "@getaktar/cli",
 | `replace_file` | Write a new file over an upload or any file in a bucket, keeping its link (only with `--allow-replace` or `--allow-delete`; Mac 0.14.0 / Windows 0.7.0) |
 | `create_short_link` | A short link for an upload, from its destination's link shortener |
 | `search_uploads` | Search upload history (with each upload's short link) |
-| `list_destinations` | Destinations and what file types each is used for |
+| `list_destinations` | Destinations, their kind (`s3`, `webdav`, `sftp`) and what file types each is used for |
 | `list_bucket` | Browse a bucket's folders and files |
-| `create_temporary_link` | A link that stops working after a while (presigned URL). This gives access: anyone with the link can download the file until it expires, even from a private bucket. At most 60 minutes unless `--max-link-minutes` allows more |
+| `create_temporary_link` | A link that stops working after a while (presigned URL). This gives access: anyone with the link can download the file until it expires, even from a private bucket. At most 60 minutes unless `--max-link-minutes` allows more. Only `s3` destinations; WebDAV and SFTP ones are refused with a plain message |
 | `get_thumbnail` | A preview image of an upload (Mac 0.13.0 / Windows 0.6.0) |
 | `list_watched_folders` | Watched folders and their status |
 | `get_status` | Check the connection |

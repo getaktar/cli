@@ -34,7 +34,7 @@ aktar upload --clipboard --json          # what's on the clipboard
 aktar replace <upload-id|link|key> <file> --json   # new contents, same link
 aktar history [search] -n 10 --json      # recent uploads, newest first
 aktar short <upload-id|link> --json      # a short link for an upload, or the one it has
-aktar destinations --json                # destinations ("isDefault" is the selected one)
+aktar destinations --json                # destinations ("isDefault" is the selected one, "kind" is s3, webdav or sftp)
 aktar qr <link|upload-id> --png qr.png   # a QR code of a link
 ```
 
@@ -47,6 +47,8 @@ Destinations with a link shortener set up in Aktar shorten links by their own ru
 ## Choosing a destination
 
 Leave `-d` out unless the user names one: Aktar then picks the destination whose "Use for" matches the file type, or the selected one. Destination names come from `aktar destinations --json`.
+
+Each destination has a `kind`: `s3`, `webdav` or `sftp`. Only `s3` destinations take `--expires` and make temporary links; don't offer those for WebDAV or SFTP destinations. When Aktar answers that a destination can't do something, tell the user its message instead of retrying.
 
 ## Replacing instead of re-uploading
 

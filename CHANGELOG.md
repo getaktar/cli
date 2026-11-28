@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-27
+
+### Added
+
+- WebDAV and SFTP destinations (WebDAV since Aktar for Mac 0.23.0 and
+  Aktar for Windows and Linux 0.17.0, SFTP in a later Aktar): `aktar
+  destinations` shows each destination's kind (`s3`, `webdav` or `sftp`)
+  next to its provider, and `--json` and the MCP `list_destinations` tool
+  include it as `kind`. Destinations from older apps, which only have S3,
+  come out as `s3`
+- The MCP `get_status` tool returns `selectedDestinationKind`
+
+### Changed
+
+- `aktar upload -d <destination> --expires` is refused with a plain message
+  when the destination is WebDAV or SFTP, which can't delete files after a
+  while, before anything is uploaded. The MCP `upload_file` and
+  `upload_clipboard` tools refuse `expires` for them the same way, and
+  `create_temporary_link` refuses them since they can't make temporary links
+- When Aktar answers 409 because a destination can't do what was asked
+  (no temporary links, no Delete after, no link shortener), `aktar` prints
+  its message on one line and exits 1, and MCP tools return it as the
+  tool's error
 ## [0.6.0] - 2026-10-08
 
 ### Security

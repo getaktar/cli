@@ -12,8 +12,10 @@ import { run, VERSION, type IO } from "../src/run.js";
 // A stand-in for Aktar's local API: the same routes, auth and error shapes.
 const TOKEN = "test-token";
 const destinations = [
-  { id: "D1", name: "Screenshots", provider: "cloudflareR2", providerName: "Cloudflare R2", bucket: "shots", publicBaseURL: "https://shots.example.com", isDefault: true },
+  { id: "D1", name: "Screenshots", kind: "s3", provider: "cloudflareR2", providerName: "Cloudflare R2", bucket: "shots", publicBaseURL: "https://shots.example.com", isDefault: true },
+  // Without kind, as apps before Mac 0.23.0 / desktop 0.17.0 send it.
   { id: "D2", name: "Builds", provider: "amazonS3", providerName: "Amazon S3", bucket: "builds", publicBaseURL: "https://builds.example.com", isDefault: false },
+  { id: "D3", name: "Cloud", kind: "webdav", provider: "webdav", providerName: "WebDAV", bucket: "", publicBaseURL: "https://cloud.example.com/files", isDefault: false },
 ];
 const received: { url: string; bytes: number }[] = [];
 const OLD_ID = "0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1";
@@ -104,9 +106,14 @@ const server = http.createServer((req, res) => {
     if (req.method === "POST" && url.pathname === `/v1/uploads/${BUILD_ID}/short-link`) {
       return send(409, { error: "Builds has no link shortener set up." });
     }
+    // The app's answer when the destination it picks has no Delete after.
+    if (req.method === "POST" && url.pathname.startsWith("/v1/uploads") && url.searchParams.get("expires") === "7" && !url.searchParams.get("destinationId")) {
+      return send(409, { error: "Auto-delete isn't set up for this destination." });
+    }
     if (req.method === "POST" && url.pathname === "/v1/uploads") {
       const filename = url.searchParams.get("filename") ?? "";
       if (filename === "broken.png") return send(502, { error: "The bucket said no." });
+
       const upload = uploadFor(filename, url.searchParams.get("destinationId") ?? "D1");
       // The Mac says `reused` in the upload, Windows next to it.
       if (filename === "same.png") return send(201, { upload: { ...upload, reused: true } });
@@ -201,6 +208,27 @@ describe("upload", () => {
     assert.equal(result.code, 1);
     assert.equal(result.out, "https://shots.example.com/2026/09/a.png\n");
     assert.match(result.err, /broken\.png: The bucket said no\./);
+  });
+
+  test("--expires is refused for a WebDAV destination before anything is sent", async () => {
+    received.length = 0;
+    for (const args of [["upload", path.join(dir, "a.png")], ["upload", "--clipboard"]]) {
+      const result = await cli([...args, "-d", "Cloud", "--expires", "7"], loggedIn());
+      assert.equal(result.code, 2);
+      assert.match(result.err, /^aktar: "Cloud" is a WebDAV destination, which can't delete files after a while, so --expires doesn't work with it\.$/m);
+    }
+    assert.ok(!received.some((request) => request.url.startsWith("/v1/uploads")));
+    // Keeping the file is fine anywhere.
+    assert.equal((await cli(["upload", path.join(dir, "a.png"), "-d", "Cloud", "--expires", "0"], loggedIn())).code, 0);
+  });
+
+  test("a 409 from Aktar is one plain line and exit 1", async () => {
+    const result = await cli(["upload", path.join(dir, "a.png"), "--expires", "7"], loggedIn());
+    assert.equal(result.code, 1);
+    assert.equal(result.err, `aktar: ${path.join(dir, "a.png")}: Auto-delete isn't set up for this destination.\n`);
+    const clipboard = await cli(["upload", "--clipboard", "--expires", "7"], loggedIn());
+    assert.equal(clipboard.code, 1);
+    assert.equal(clipboard.err, "aktar: Auto-delete isn't set up for this destination.\n");
   });
 
   test("--clipboard uploads the clipboard", async () => {
@@ -547,6 +575,18 @@ describe("listing", () => {
     const result = await cli(["destinations"], loggedIn());
     assert.match(result.out, /^\* Screenshots/m);
     assert.match(result.out, /^ {2}Builds/m);
+  });
+
+  test("destinations show their kind, s3 when the app doesn't say", async () => {
+    const result = await cli(["destinations"], loggedIn());
+    assert.match(result.out, /^\* Screenshots {2}s3 {2}Cloudflare R2 {2}shots {2}D1$/m);
+    assert.match(result.out, /^ {2}Builds {2}s3 {2}Amazon S3 {2}builds {2}D2$/m);
+    assert.match(result.out, /^ {2}Cloud {2}webdav {2}WebDAV {2}- {2}D3$/m);
+    const json = JSON.parse((await cli(["destinations", "--json"], loggedIn())).out);
+    assert.deepEqual(
+      json.map((destination: { kind: string }) => destination.kind),
+      ["s3", "s3", "webdav"],
+    );
   });
 
   test("text output drops control characters from what the app sends", async () => {
