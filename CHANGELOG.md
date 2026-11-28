@@ -7,12 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.7.0] - 2026-11-27
+## [0.7.0] - 2026-11-28
 
 ### Added
 
 - WebDAV and SFTP destinations (WebDAV since Aktar for Mac 0.23.0 and
-  Aktar for Windows and Linux 0.17.0, SFTP in a later Aktar): `aktar
+  Aktar for Windows and Linux 0.17.0, SFTP since Mac 0.24.0 and Windows and
+  Linux 0.18.0): `aktar
   destinations` shows each destination's kind (`s3`, `webdav` or `sftp`)
   next to its provider, and `--json` and the MCP `list_destinations` tool
   include it as `kind`. Destinations from older apps, which only have S3,
