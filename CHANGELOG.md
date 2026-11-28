@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-28
+
+### Added
+
+- MCP tools `pause_watching` (with optional `minutes`, 1 to 525600; left out, watching stays paused until resumed) and `resume_watching`, for Aktar's watched folders (Aktar for Mac 0.11.0 or Windows 0.4.0 and later). `--read-only` leaves them out
+
 ## [0.7.0] - 2026-11-28
 
 ### Added

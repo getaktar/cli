@@ -365,6 +365,27 @@ const TOOLS: Tool[] = [
     run: async (_args, context) => json(await (await context.client()).watchedFolders()),
   },
   {
+    name: "pause_watching",
+    title: "Pause watched folders",
+    description: "Pause all of Aktar's watched folders, so new files in them aren't uploaded until watching resumes. Give minutes to resume on its own, or leave it out to pause until resume_watching.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        minutes: { type: "integer", minimum: 1, maximum: 525600, description: "Resume after this many minutes. Leave out to pause until resumed." },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    run: async (args, context) => json(await (await context.client()).pauseWatching(optionalInteger(args, "minutes", 1, 525600))),
+  },
+  {
+    name: "resume_watching",
+    title: "Resume watched folders",
+    description: "Resume Aktar's watched folders after pause_watching (or a pause from the app), so new files in them upload again.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    run: async (_args, context) => json(await (await context.client()).resumeWatching()),
+  },
+  {
     name: "delete_upload",
     title: "Delete an upload",
     description: "Delete an upload's file from its bucket and remove it from Aktar's history. Its link stops working. This can't be undone.",

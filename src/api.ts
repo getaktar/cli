@@ -343,6 +343,15 @@ export class Client {
     return this.request<WatchedFolders>("GET", "watched-folders");
   }
 
+  /** Pauses watching for `minutes`, or until resumed when it's left out. */
+  pauseWatching(minutes?: number) {
+    return this.request<WatchedFolders>("POST", "watched-folders/pause", minutes === undefined ? {} : { json: { minutes } });
+  }
+
+  resumeWatching() {
+    return this.request<WatchedFolders>("POST", "watched-folders/resume");
+  }
+
   async uploadClipboard(options: { destinationId?: string; expires?: number; short?: boolean } = {}) {
     const { short, ...query } = options;
     return withReused(await this.request<UploadReply>("POST", "uploads/clipboard", { query: { ...query, short: shortQuery(short) } }));

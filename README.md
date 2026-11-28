@@ -185,6 +185,8 @@ Without a global install, use `"command": "npx", "args": ["-y", "@getaktar/cli",
 | `create_temporary_link` | A link that stops working after a while (presigned URL). This gives access: anyone with the link can download the file until it expires, even from a private bucket. At most 60 minutes unless `--max-link-minutes` allows more. Only `s3` destinations; WebDAV and SFTP ones are refused with a plain message |
 | `get_thumbnail` | A preview image of an upload (Mac 0.13.0 / Windows 0.6.0) |
 | `list_watched_folders` | Watched folders and their status |
+| `pause_watching` | Pause watched folders, for a number of minutes or until resumed (Mac 0.11.0 / Windows 0.4.0) |
+| `resume_watching` | Resume watched folders |
 | `get_status` | Check the connection |
 | `delete_upload` | Delete an upload from its bucket (only with `--allow-delete`) |
 
@@ -192,7 +194,7 @@ Uploading publishes a file, so keep an eye on what your agent sends. Your agent 
 
 - `--root <folder>`: only upload files from this folder (repeat for more). Paths are resolved, symlinks included, before they're checked. Without `--root`, files come only from the folder the server runs in (agents usually start it in your project). If that's your home folder or the top of the disk, as some apps do, local files aren't uploaded at all until you add `--root`. `--root ~` or `--root /` allow more, if you really want that.
 - Secrets are never uploaded, wherever they are: SSH and private keys (`id_rsa`, `id_ed25519`, `*.pem`, `*.p12`, `*.pfx`...), `.env` files, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.git-credentials`, Aktar's own config, the Keychain, browser profiles and password databases (`*.kdbx`). Files with several hard links aren't uploaded either. To share one of these, upload it yourself with `aktar upload`.
-- `--read-only`: only the tools that change nothing in a bucket (search, list, temporary links, thumbnails).
+- `--read-only`: only the tools that change nothing (search, list, temporary links, thumbnails).
 - `--allow-replace`: also offer `replace_file`, which overwrites files in a bucket. It's left out by default because the old contents are gone, like a delete.
 - `--allow-delete`: also offer `delete_upload` (and `replace_file`).
 - `--max-link-minutes <n>`: let `create_temporary_link` make links that work for up to `n` minutes (default 60, at most 10080, 7 days).

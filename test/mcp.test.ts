@@ -94,6 +94,13 @@ const server = http.createServer((req, res) => {
         return send(200, { url: "https://signed.example.com/a.txt?X-Amz-Signature=1", expiresAt: "2026-10-06T13:00:00Z" });
       case "GET /v1/watched-folders":
         return send(200, { paused: false, pausedUntil: null, folders: [] });
+      case "POST /v1/watched-folders/pause": {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        const minutes = raw ? JSON.parse(raw).minutes : null;
+        return send(200, { paused: true, pausedUntil: minutes ? "2026-11-28T13:00:00Z" : null, folders: [] });
+      }
+      case "POST /v1/watched-folders/resume":
+        return send(200, { paused: false, pausedUntil: null, folders: [] });
       default:
         return send(404, { error: "Not found." });
     }
@@ -200,7 +207,7 @@ describe("tools/list", () => {
     const tools = replies.get(1)!.result.tools;
     assert.deepEqual(
       tools.map((tool: { name: string }) => tool.name),
-      ["get_status", "list_destinations", "search_uploads", "upload_file", "upload_clipboard", "create_short_link", "list_bucket", "create_temporary_link", "get_thumbnail", "list_watched_folders"],
+      ["get_status", "list_destinations", "search_uploads", "upload_file", "upload_clipboard", "create_short_link", "list_bucket", "create_temporary_link", "get_thumbnail", "list_watched_folders", "pause_watching", "resume_watching"],
     );
     for (const tool of tools) {
       assert.equal(tool.inputSchema.type, "object");
@@ -243,6 +250,22 @@ describe("tools/list", () => {
 });
 
 describe("tools/call", () => {
+  test("pause_watching sends minutes only when given, resume_watching resumes", async () => {
+    received.length = 0;
+    const timed = await toolResult("pause_watching", { minutes: 30 });
+    assert.equal(timed.isError, undefined);
+    assert.equal(timed.structuredContent.paused, true);
+    const untilResumed = await toolResult("pause_watching");
+    assert.equal(untilResumed.structuredContent.pausedUntil, null);
+    const pauses = received.filter((request) => request.url === "/v1/watched-folders/pause");
+    assert.deepEqual(pauses.map((request) => request.body), ['{"minutes":30}', ""]);
+    const bad = await toolResult("pause_watching", { minutes: 0 });
+    assert.equal(bad.isError, true);
+    const resumed = await toolResult("resume_watching");
+    assert.equal(resumed.structuredContent.paused, false);
+    assert.ok(received.some((request) => request.method === "POST" && request.url === "/v1/watched-folders/resume"));
+  });
+
   test("upload_file uploads and returns the upload", async () => {
     received.length = 0;
     const result = await toolResult("upload_file", { path: path.join(dir, "shared", "notes.txt"), destination: "builds", name: "readme" });
