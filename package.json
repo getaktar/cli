@@ -3,7 +3,20 @@
   "version": "0.8.0",
   "mcpName": "io.github.getaktar/aktar",
   "description": "Upload files to your own S3, R2 or B2 bucket from the terminal or an AI agent (MCP) through the Aktar app, and get the link.",
-  "keywords": ["s3", "r2", "cloudflare-r2", "backblaze-b2", "minio", "upload", "cli", "typora", "aktar", "mcp", "mcp-server", "ai-agents"],
+  "keywords": [
+    "s3",
+    "r2",
+    "cloudflare-r2",
+    "backblaze-b2",
+    "minio",
+    "upload",
+    "cli",
+    "typora",
+    "aktar",
+    "mcp",
+    "mcp-server",
+    "ai-agents"
+  ],
   "homepage": "https://getaktar.com/cli/",
   "repository": {
     "type": "git",
@@ -16,7 +29,13 @@
   "bin": {
     "aktar": "dist/src/cli.js"
   },
-  "files": ["dist/src", "skills", "README.md", "CHANGELOG.md", "LICENSE"],
+  "files": [
+    "dist/src",
+    "skills",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
   "engines": {
     "node": ">=18"
   },
@@ -27,7 +46,7 @@
     "prepublishOnly": "pnpm test"
   },
   "devDependencies": {
-    "@types/node": "^24.19.2",
+    "@types/node": "^24.19.4",
     "typescript": "^7.0.2"
   }
 }
