@@ -359,7 +359,7 @@ describe("tools/call", () => {
     assert.match(folder.content[0].text, /Not a file/);
     const badDestination = await toolResult("upload_file", { path: path.join(dir, "shared", "notes.txt"), destination: "Photos" });
     assert.match(badDestination.content[0].text, /Aktar has: "Files", "Builds", "Server", "Later"/);
-    const badExpiry = await toolResult("upload_file", { path: path.join(dir, "shared", "notes.txt"), expires: 3 });
+    const badExpiry = await toolResult("upload_file", { path: path.join(dir, "shared", "notes.txt"), expires: 2 });
     assert.match(badExpiry.content[0].text, /expires/);
     assert.match((await toolResult("upload_file", {})).content[0].text, /path is required/);
   });

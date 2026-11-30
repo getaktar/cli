@@ -74,7 +74,7 @@ aktar short 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1  # a short link for an upload i
 
 Without `-d`, files go to the destination selected in Aktar's menu bar. Uploads show up in Aktar's history like any other.
 
-`--format` chooses what's printed: `url` (default), `markdown`, `html`, or `custom` (your template from Aktar). `--expires` takes 1, 7, 14 or 30 days and needs Aktar's auto-delete rules on that destination; without it, files are kept.
+`--format` chooses what's printed: `url` (default), `markdown`, `html`, or `custom` (your template from Aktar). `--expires` takes 1, 3, 7, 14, 30, 60, 90, 180 or 365 days and needs Aktar's auto-delete rule for that duration on the destination; without it, files are kept. Aktar apps from before the longer durations accept only 1, 7, 14 and 30, and a bucket they set up has only those four rules: Check Again under Auto-Delete in the destination's settings adds the rest.
 
 Each destination has a kind of storage: `s3` (Cloudflare R2, Amazon S3, Backblaze B2, MinIO and other S3-compatible storage), `webdav` (Aktar for Mac 0.23.0 / Windows and Linux 0.17.0 and later) or `sftp` (a later Aktar); older apps only have `s3`. `aktar destinations` shows it next to the provider, and `--json` has it as `kind`. WebDAV and SFTP destinations can't delete files after a while or make temporary links, so `aktar upload -d <destination> --expires` is refused for them before anything is uploaded. When Aktar itself turns a request down because the destination can't do it (HTTP 409), `aktar` prints Aktar's message on one line and exits 1.
 

@@ -171,7 +171,7 @@ const TOOLS: Tool[] = [
         destination: destinationProperty,
         name: { type: "string", description: "Upload under this name instead of the file's own (its extension is kept if this has none)." },
         folder: { type: "string", description: "Keep the file name and put it in this folder of the bucket, instead of the destination's path template." },
-        expires: { type: "integer", enum: [0, 1, 7, 14, 30], description: "Delete after this many days (only s3 destinations, with Aktar's auto-delete rules on). 0 or left out keeps the file." },
+        expires: { type: "integer", enum: [0, 1, 3, 7, 14, 30, 60, 90, 180, 365], description: "Delete after this many days (only s3 destinations, with Aktar's auto-delete rules on). 0 or left out keeps the file." },
         short: shortProperty,
       },
       required: ["path"],
@@ -181,7 +181,7 @@ const TOOLS: Tool[] = [
       const name = optionalString(args, "name");
       const folder = optionalString(args, "folder");
       const expires = optionalInteger(args, "expires", 0, 30);
-      if (expires !== undefined && ![0, 1, 7, 14, 30].includes(expires)) throw new ToolError("expires must be 0, 1, 7, 14 or 30.");
+      if (expires !== undefined && ![0, 1, 3, 7, 14, 30, 60, 90, 180, 365].includes(expires)) throw new ToolError("expires must be 0, 1, 3, 7, 14, 30, 60, 90, 180 or 365.");
       if (folder !== undefined && expires) throw new ToolError("folder and expires can't be combined.");
       const file = await readableFile(requiredString(args, "path"), context.options, context.env);
       try {
@@ -208,14 +208,14 @@ const TOOLS: Tool[] = [
       type: "object",
       properties: {
         destination: destinationProperty,
-        expires: { type: "integer", enum: [0, 1, 7, 14, 30], description: "Delete after this many days (only s3 destinations). 0 or left out keeps the file." },
+        expires: { type: "integer", enum: [0, 1, 3, 7, 14, 30, 60, 90, 180, 365], description: "Delete after this many days (only s3 destinations). 0 or left out keeps the file." },
         short: shortProperty,
       },
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     run: async (args, context) => {
       const expires = optionalInteger(args, "expires", 0, 30);
-      if (expires !== undefined && ![0, 1, 7, 14, 30].includes(expires)) throw new ToolError("expires must be 0, 1, 7, 14 or 30.");
+      if (expires !== undefined && ![0, 1, 3, 7, 14, 30, 60, 90, 180, 365].includes(expires)) throw new ToolError("expires must be 0, 1, 3, 7, 14, 30, 60, 90, 180 or 365.");
       const aktar = await context.client();
       const destination = await expiringDestination(aktar, optionalString(args, "destination"), expires);
       const uploaded = await aktar.uploadClipboard({

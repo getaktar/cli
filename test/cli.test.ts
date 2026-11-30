@@ -245,7 +245,7 @@ describe("upload", () => {
   });
 
   test("rejects bad options", async () => {
-    assert.equal((await cli(["upload", path.join(dir, "a.png"), "--expires", "3"], loggedIn())).code, 2);
+    assert.equal((await cli(["upload", path.join(dir, "a.png"), "--expires", "2"], loggedIn())).code, 2);
     assert.equal((await cli(["upload", path.join(dir, "a.png"), "-f", "pdf"], loggedIn())).code, 2);
     assert.equal((await cli(["upload"], loggedIn())).code, 2);
     const unknown = await cli(["upload", path.join(dir, "a.png"), "-d", "nope"], loggedIn());

@@ -24,7 +24,7 @@ const EXIT = { ok: 0, failed: 1, usage: 2, connection: 3 } as const;
 class UsageError extends Error {}
 
 const FORMATS: OutputFormat[] = ["url", "markdown", "html", "custom"];
-const EXPIRY_DAYS = [0, 1, 7, 14, 30];
+const EXPIRY_DAYS = [0, 1, 3, 7, 14, 30, 60, 90, 180, 365];
 const UPLOAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const HELP = `aktar ${VERSION}: upload files to your own storage through the Aktar app
@@ -49,7 +49,8 @@ Upload options:
   -f, --format <format>        url (default), markdown, html or custom (your template in Aktar)
       --name <name>            Upload one file under this name (keeps its extension if <name> has none)
       --folder <path>          Keep the file name and upload into this folder
-      --expires <days>         Delete after 1, 7, 14 or 30 days (S3 destinations with Aktar's auto-delete rules)
+      --expires <days>         Delete after 1, 3, 7, 14, 30, 60, 90, 180 or 365 days (S3 destinations with
+                               Aktar's auto-delete rules for that duration)
       --short                  Make a short link, even if the destination's rules would skip it
       --no-short               Don't make a short link this time
       --qr                     Also print a QR code of each link
@@ -220,7 +221,7 @@ async function upload(files: string[], options: Options, io: IO, out: (t: string
   if (!FORMATS.includes(format)) throw new UsageError(`--format must be one of ${FORMATS.join(", ")}.`);
   const expires = options.expires === undefined ? undefined : Number(options.expires);
   if (expires !== undefined && !EXPIRY_DAYS.includes(expires)) {
-    throw new UsageError("--expires must be 1, 7, 14 or 30 (days), or 0 to keep the file.");
+    throw new UsageError("--expires must be 1, 3, 7, 14, 30, 60, 90, 180 or 365 (days), or 0 to keep the file.");
   }
   if (options.clipboard && files.length > 0) throw new UsageError("Pass files or --clipboard, not both.");
   if (!options.clipboard && files.length === 0) throw new UsageError("Name at least one file to upload, or use --clipboard.");

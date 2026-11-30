@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `--expires` and the MCP tools' `expires` take 3, 60, 90, 180 and 365 days
+  too. Aktar apps from before the longer durations refuse them with their
+  own message.
+
 ## [0.8.0] - 2026-11-28
 
 ### Added
