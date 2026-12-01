@@ -180,7 +180,7 @@ const TOOLS: Tool[] = [
     run: async (args, context) => {
       const name = optionalString(args, "name");
       const folder = optionalString(args, "folder");
-      const expires = optionalInteger(args, "expires", 0, 30);
+      const expires = optionalInteger(args, "expires", 0, 365);
       if (expires !== undefined && ![0, 1, 3, 7, 14, 30, 60, 90, 180, 365].includes(expires)) throw new ToolError("expires must be 0, 1, 3, 7, 14, 30, 60, 90, 180 or 365.");
       if (folder !== undefined && expires) throw new ToolError("folder and expires can't be combined.");
       const file = await readableFile(requiredString(args, "path"), context.options, context.env);
@@ -214,7 +214,7 @@ const TOOLS: Tool[] = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     run: async (args, context) => {
-      const expires = optionalInteger(args, "expires", 0, 30);
+      const expires = optionalInteger(args, "expires", 0, 365);
       if (expires !== undefined && ![0, 1, 3, 7, 14, 30, 60, 90, 180, 365].includes(expires)) throw new ToolError("expires must be 0, 1, 3, 7, 14, 30, 60, 90, 180 or 365.");
       const aktar = await context.client();
       const destination = await expiringDestination(aktar, optionalString(args, "destination"), expires);

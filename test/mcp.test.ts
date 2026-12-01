@@ -361,6 +361,11 @@ describe("tools/call", () => {
     assert.match(badDestination.content[0].text, /Aktar has: "Files", "Builds", "Server", "Later"/);
     const badExpiry = await toolResult("upload_file", { path: path.join(dir, "shared", "notes.txt"), expires: 2 });
     assert.match(badExpiry.content[0].text, /expires/);
+    // 60 to 365 days pass the tool's own checks (the bound used to be 30).
+    const longExpiry = await toolResult("upload_file", { path: path.join(dir, "shared", "notes.txt"), expires: 180 });
+    assert.doesNotMatch(longExpiry.content[0].text, /expires must|whole number/);
+    const tooLong = await toolResult("upload_file", { path: path.join(dir, "shared", "notes.txt"), expires: 400 });
+    assert.match(tooLong.content[0].text, /expires/);
     assert.match((await toolResult("upload_file", {})).content[0].text, /path is required/);
   });
 
