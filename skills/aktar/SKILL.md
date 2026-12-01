@@ -28,7 +28,7 @@ aktar upload <file>... --json            # upload; prints an array of uploads
 aktar upload <file> -d "<destination>"   # to a named destination
 aktar upload <file> --name cover         # under another name (extension kept)
 aktar upload <file> --folder docs/2026   # keep the name, into a bucket folder
-aktar upload <file> --expires 7          # delete after 1, 7, 14 or 30 days
+aktar upload <file> --expires 7          # delete after 1, 3, 7, 14, 30, 60, 90, 180 or 365 days
 aktar upload <file> --short              # with a short link (--no-short: without)
 aktar upload --clipboard --json          # what's on the clipboard
 aktar replace <upload-id|link|key> <file> --json   # new contents, same link
