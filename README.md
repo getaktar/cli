@@ -77,7 +77,7 @@ Without `-d`, files go to the destination selected in Aktar's menu bar. Uploads 
 
 `--format` chooses what's printed: `url` (default), `markdown`, `html`, or `custom` (your template from Aktar). `--expires` takes 1, 3, 7, 14, 30, 60, 90, 180 or 365 days and needs Aktar's auto-delete rule for that duration on the destination; without it, files are kept. Aktar apps from before the longer durations accept only 1, 7, 14 and 30, and a bucket they set up has only those four rules: Check Again under Auto-Delete in the destination's settings adds the rest.
 
-Each destination has a kind of storage: `s3` (Cloudflare R2, Amazon S3, Backblaze B2, MinIO and other S3-compatible storage), `webdav` (Aktar for Mac 0.23.0 / Windows and Linux 0.17.0 and later) or `sftp` (a later Aktar); older apps only have `s3`. `aktar destinations` shows it next to the provider, and `--json` has it as `kind`. WebDAV and SFTP destinations can't delete files after a while or make temporary links, so `aktar upload -d <destination> --expires` is refused for them before anything is uploaded. When Aktar itself turns a request down because the destination can't do it (HTTP 409), `aktar` prints Aktar's message on one line and exits 1.
+Each destination has a kind of storage: `s3` (Cloudflare R2, Amazon S3, Backblaze B2, MinIO and other S3-compatible storage), `webdav` (Aktar for Mac 0.23.0 / Windows and Linux 0.17.0 and later), `sftp` (a later Aktar) or `http`, a custom uploader (a ShareX-style HTTP upload server, in a later Aktar); older apps only have `s3`. `aktar destinations` shows it next to the provider, and `--json` has it as `kind`. WebDAV and SFTP destinations and custom uploaders can't delete files after a while or make temporary links, so `aktar upload -d <destination> --expires` is refused for them before anything is uploaded. A custom uploader's server names each file and returns its link, so it has no keys or folders either: `--folder` and `aktar replace` are refused for it, and its uploads can be deleted from Aktar only when the server gave a deletion link (`"deletable": false` in `aktar history --json` when it didn't; older apps leave `deletable` out, which means they can be deleted). When Aktar itself turns a request down because the destination can't do it (HTTP 409), `aktar` prints Aktar's message on one line and exits 1.
 
 `--name` uploads a single file under another name: it's what `{filename}` and `{ext}` in the destination's path template become, and what Aktar's history shows. If the name has no extension, the file's own is added (`--name cover` uploads `IMG_4021.jpg` as `cover.jpg`); if it has one, it's used as given. With `--folder`, it's the name inside the folder.
 
@@ -178,18 +178,18 @@ Without a global install, use `"command": "npx", "args": ["-y", "@getaktar/cli",
 |---|---|
 | `upload_file` | Upload a file (destination, name, folder, expiry, short link optional) and return its link, Markdown and HTML |
 | `upload_clipboard` | Upload what's on the clipboard (left out with `--root`) |
-| `replace_file` | Write a new file over an upload or any file in a bucket, keeping its link (only with `--allow-replace` or `--allow-delete`; Mac 0.14.0 / Windows 0.7.0) |
+| `replace_file` | Write a new file over an upload or any file in a bucket, keeping its link (not for custom uploaders; only with `--allow-replace` or `--allow-delete`; Mac 0.14.0 / Windows 0.7.0) |
 | `create_short_link` | A short link for an upload, from its destination's link shortener |
 | `search_uploads` | Search upload history (with each upload's short link) |
-| `list_destinations` | Destinations, their kind (`s3`, `webdav`, `sftp`) and what file types each is used for |
-| `list_bucket` | Browse a bucket's folders and files |
-| `create_temporary_link` | A link that stops working after a while (presigned URL). This gives access: anyone with the link can download the file until it expires, even from a private bucket. At most 60 minutes unless `--max-link-minutes` allows more. Only `s3` destinations; WebDAV and SFTP ones are refused with a plain message |
+| `list_destinations` | Destinations, their kind (`s3`, `webdav`, `sftp`, `http` for a custom uploader) and what file types each is used for |
+| `list_bucket` | Browse a bucket's folders and files (not for custom uploaders, which have none) |
+| `create_temporary_link` | A link that stops working after a while (presigned URL). This gives access: anyone with the link can download the file until it expires, even from a private bucket. At most 60 minutes unless `--max-link-minutes` allows more. Only `s3` destinations; WebDAV, SFTP and custom uploader ones are refused with a plain message |
 | `get_thumbnail` | A preview image of an upload (Mac 0.13.0 / Windows 0.6.0) |
 | `list_watched_folders` | Watched folders and their status |
 | `pause_watching` | Pause watched folders, for a number of minutes or until resumed (Mac 0.11.0 / Windows 0.4.0) |
 | `resume_watching` | Resume watched folders |
 | `get_status` | Check the connection |
-| `delete_upload` | Delete an upload from its bucket (only with `--allow-delete`) |
+| `delete_upload` | Delete an upload from its storage (only with `--allow-delete`). A custom uploader's upload only when it has a deletion link (`deletable` in `search_uploads`) |
 
 Uploading publishes a file, so keep an eye on what your agent sends. Your agent asks before calling a tool unless you allow it, and the server limits what it can reach:
 

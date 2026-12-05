@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import { AktarError, Client, DEFAULT_PORT, aKindName, supports, type Destination, type OutputFormat, type Upload } from "./api.js";
+import { AktarError, Client, DEFAULT_PORT, aDestinationKind, supports, type Destination, type OutputFormat, type Upload } from "./api.js";
 import { configPath, loadConnection, parsePort, removeConnection, saveConnection } from "./config.js";
 import { DEFAULT_MAX_LINK_MINUTES, mcpRoots, serveMCP } from "./mcp.js";
 import { encodeQR, qrPNG, qrText } from "./qr.js";
@@ -39,7 +39,7 @@ Usage:
   aktar login [--token <token>]      Save the token from Aktar's Settings > Integrations
   aktar logout                       Forget the saved token
   aktar status                       Check the connection to Aktar
-  aktar destinations                 List destinations and their kind of storage (s3, webdav, sftp)
+  aktar destinations                 List destinations and their kind of storage (s3, webdav, sftp, http)
   aktar history [search]             List recent uploads
   aktar mcp [options]                Run an MCP server on stdio, for AI agents (Claude, Cursor, VS Code...)
   aktar skill                        Print the agent skill (SKILL.md) that teaches agents to use aktar
@@ -48,7 +48,7 @@ Upload options:
   -d, --destination <name|id>  Destination to upload to (default: the one selected in Aktar)
   -f, --format <format>        url (default), markdown, html or custom (your template in Aktar)
       --name <name>            Upload one file under this name (keeps its extension if <name> has none)
-      --folder <path>          Keep the file name and upload into this folder
+      --folder <path>          Keep the file name and upload into this folder (not with custom uploaders)
       --expires <days>         Delete after 1, 3, 7, 14, 30, 60, 90, 180 or 365 days (S3 destinations with
                                Aktar's auto-delete rules for that duration)
       --short                  Make a short link, even if the destination's rules would skip it
@@ -245,6 +245,9 @@ async function upload(files: string[], options: Options, io: IO, out: (t: string
   const aktar = await client(options, io);
   const destination = options.destination ? await findDestination(aktar, options.destination) : undefined;
   if (destination && expires && !supports(destination, "expiryRules")) throw new UsageError(noExpiryMessage(destination));
+  if (destination && options.folder !== undefined && !supports(destination, "folders")) {
+    throw new UsageError(`${keylessMessage(destination)}, so --folder doesn't work with it.`);
+  }
   const destinationId = destination?.id;
 
   if (options.clipboard) {
@@ -318,11 +321,15 @@ async function replace(args: string[], options: Options, io: IO, out: (t: string
             : `No upload with that link in Aktar's history. Pass its key with -d <destination> instead.`,
         );
       }
+      const destination = (await aktar.destinations()).find((candidate) => candidate.id === match.destinationId);
+      if (destination && !supports(destination, "replace")) throw new UsageError(noReplaceMessage(destination));
       replaced = await aktar.replaceUpload(match.id, file, onProgress);
     } else {
-      const destinationId = options.destination
-        ? (await findDestination(aktar, options.destination)).id
-        : (await aktar.status()).defaultDestinationId;
+      const destination = options.destination
+        ? await findDestination(aktar, options.destination)
+        : await selectedDestination(aktar);
+      if (destination && !supports(destination, "replace")) throw new UsageError(noReplaceMessage(destination));
+      const destinationId = destination?.id;
       if (!destinationId) throw new UsageError("Aktar has no destination yet.");
       replaced = await aktar.replaceObject(destinationId, target.replace(/^\/+/, ""), file, onProgress);
     }
@@ -384,7 +391,24 @@ export function plain(text: string, { lines = false } = {}): string {
 
 /** Why --expires doesn't apply to a destination whose kind has no Delete after. */
 function noExpiryMessage(destination: Destination) {
-  return `"${destination.name}" is ${aKindName(destination.kind)} destination, which can't delete files after a while, so --expires doesn't work with it.`;
+  return `"${destination.name}" is ${aDestinationKind(destination.kind)}, which can't delete files after a while, so --expires doesn't work with it.`;
+}
+
+/** The start of why a key or folder doesn't apply to a destination whose server names its files (a custom uploader). */
+function keylessMessage(destination: Pick<Destination, "name" | "kind">) {
+  return `"${destination.name}" is ${aDestinationKind(destination.kind)}: its server names its files and has no keys or folders`;
+}
+
+/** Why a destination's files can't be replaced: upload the new file instead. */
+function noReplaceMessage(destination: Pick<Destination, "name" | "kind">) {
+  return `${keylessMessage(destination)}, so its files can't be replaced. Upload the new file instead; it gets a new link.`;
+}
+
+/** The destination selected in Aktar, or null when there's none. One missing from the list is left to the app (kind "s3"). */
+async function selectedDestination(aktar: Client): Promise<Pick<Destination, "id" | "name" | "kind"> | null> {
+  const [{ defaultDestinationId: selected }, all] = await Promise.all([aktar.status(), aktar.destinations()]);
+  if (!selected) return null;
+  return all.find((destination) => destination.id === selected) ?? { id: selected, name: "", kind: "s3" };
 }
 
 async function findDestination(aktar: Client, wanted: string): Promise<Destination> {
@@ -566,7 +590,7 @@ async function destinations(options: Options, io: IO, out: (t: string) => void) 
   }
   if (all.length === 0) out("No destinations yet. Add one in Aktar's Settings.");
   for (const destination of all) {
-    // WebDAV destinations have no bucket; SFTP ones keep their base folder there.
+    // WebDAV destinations and custom uploaders (kind http) have no bucket; SFTP ones keep their base folder there.
     const where = destination.bucket || "-";
     out(plain(`${destination.isDefault ? "*" : " "} ${destination.name}  ${destination.kind}  ${destination.providerName}  ${where}  ${destination.id}`));
   }

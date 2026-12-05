@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Custom uploader destinations (kind `http`, provider `customHTTP`), the
+  ShareX-style HTTP uploaders in newer Aktar apps: `aktar destinations`
+  shows them as `http`, and the MCP tools and `aktar skill` describe them.
+  Their server names each file and returns its link, so there's no bucket,
+  keys or folders
+- Uploads have `deletable` when the app sends it (false for a custom
+  uploader's upload without a deletion link): `aktar history --json` passes
+  it on, and the MCP `search_uploads` tool always includes it, true when an
+  older app leaves it out
+
+### Changed
+
+- For a custom uploader, `aktar` refuses `--folder` and `--expires` on
+  upload and `aktar replace` with a plain message before anything is sent.
+  The MCP tools refuse the same: `upload_file` with `folder` or `expires`,
+  `upload_clipboard` with `expires`, `replace_file`, `list_bucket`,
+  `create_temporary_link`, and `delete_upload` for an upload with
+  `deletable: false`
+
 ## [0.9.0] - 2026-12-01
 
 ### Added

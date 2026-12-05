@@ -1,6 +1,6 @@
 ---
 name: aktar
-description: Upload files to the user's own S3, Cloudflare R2 or Backblaze B2 bucket with the Aktar app and get shareable links, search past uploads, replace a file while keeping its link, or make temporary links. Use when the user asks to upload, share, host or get a link for a file, screenshot, build or log, or to put an image in Markdown.
+description: Upload files to the user's own storage (an S3, Cloudflare R2 or Backblaze B2 bucket, a WebDAV or SFTP server, or a ShareX-style custom uploader) with the Aktar app and get shareable links, search past uploads, replace a file while keeping its link, or make temporary links. Use when the user asks to upload, share, host or get a link for a file, screenshot, build or log, or to put an image in Markdown.
 ---
 
 # Aktar
@@ -27,14 +27,14 @@ Always add `--json` when you need to read the result.
 aktar upload <file>... --json            # upload; prints an array of uploads
 aktar upload <file> -d "<destination>"   # to a named destination
 aktar upload <file> --name cover         # under another name (extension kept)
-aktar upload <file> --folder docs/2026   # keep the name, into a bucket folder
+aktar upload <file> --folder docs/2026   # keep the name, into a bucket folder (not custom uploaders)
 aktar upload <file> --expires 7          # delete after 1, 3, 7, 14, 30, 60, 90, 180 or 365 days
 aktar upload <file> --short              # with a short link (--no-short: without)
 aktar upload --clipboard --json          # what's on the clipboard
 aktar replace <upload-id|link|key> <file> --json   # new contents, same link
 aktar history [search] -n 10 --json      # recent uploads, newest first
 aktar short <upload-id|link> --json      # a short link for an upload, or the one it has
-aktar destinations --json                # destinations ("isDefault" is the selected one, "kind" is s3, webdav or sftp)
+aktar destinations --json                # destinations ("isDefault" is the selected one, "kind" is s3, webdav, sftp or http)
 aktar qr <link|upload-id> --png qr.png   # a QR code of a link
 ```
 
@@ -48,7 +48,7 @@ Destinations with a link shortener set up in Aktar shorten links by their own ru
 
 Leave `-d` out unless the user names one: Aktar then picks the destination whose "Use for" matches the file type, or the selected one. Destination names come from `aktar destinations --json`.
 
-Each destination has a `kind`: `s3`, `webdav` or `sftp`. Only `s3` destinations take `--expires` and make temporary links; don't offer those for WebDAV or SFTP destinations. When Aktar answers that a destination can't do something, tell the user its message instead of retrying.
+Each destination has a `kind`: `s3`, `webdav`, `sftp` or `http` (a custom uploader, a ShareX-style upload server). Only `s3` destinations take `--expires` and make temporary links; don't offer those for the others. A custom uploader's server names each file and returns its link: there are no keys or folders, so don't use `--folder` or `aktar replace` with it, and always give the user the upload's `url` (or `shortUrl`). Its uploads with `"deletable": false` can't be deleted from Aktar. When Aktar answers that a destination can't do something, tell the user its message instead of retrying.
 
 ## Replacing instead of re-uploading
 

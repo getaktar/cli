@@ -2,7 +2,7 @@
   "name": "@getaktar/cli",
   "version": "0.9.0",
   "mcpName": "io.github.getaktar/aktar",
-  "description": "Upload files to your own S3, R2 or B2 bucket from the terminal or an AI agent (MCP) through the Aktar app, and get the link.",
+  "description": "Upload files to your own storage (S3, R2, B2, WebDAV, SFTP or a custom uploader) from the terminal or an AI agent (MCP) through the Aktar app, and get the link.",
   "keywords": [
     "s3",
     "r2",

@@ -16,12 +16,15 @@ const destinations = [
   // Without kind, as apps before Mac 0.23.0 / desktop 0.17.0 send it.
   { id: "D2", name: "Builds", provider: "amazonS3", providerName: "Amazon S3", bucket: "builds", publicBaseURL: "https://builds.example.com", isDefault: false },
   { id: "D3", name: "Cloud", kind: "webdav", provider: "webdav", providerName: "WebDAV", bucket: "", publicBaseURL: "https://cloud.example.com/files", isDefault: false },
+  // A custom uploader: its server names the files and returns the links.
+  { id: "D4", name: "Paste", kind: "http", provider: "customHTTP", providerName: "Custom Uploader", bucket: "", publicBaseURL: "", isDefault: false },
 ];
 const received: { url: string; bytes: number }[] = [];
 const OLD_ID = "0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1";
 const SHORT_ID = "6F1E0D2C-8B7A-4E3D-9C1B-0A2F4E6D8C1A";
 const BUILD_ID = "9A8B7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C6D";
 const SHORT_URL = "https://s.example.com/x7Kp2";
+const PASTE_ID = "3C2B1A09-8F7E-4D6C-9B5A-4E3D2C1B0A99";
 
 /** An upload whose short link `formats` already use, as the app sends it. */
 function shortened(upload: ReturnType<typeof uploadFor>) {
@@ -92,6 +95,7 @@ const server = http.createServer((req, res) => {
           { ...shortened(uploadFor("linked.png")), id: SHORT_ID },
           { ...uploadFor("build.zip", "D2"), id: BUILD_ID },
           { ...uploadFor("\u001b]52;c;cm0gLXJm\u0007x.png"), id: "U-escape" },
+          { ...uploadFor("paste.png", "D4"), id: PASTE_ID, destinationName: "Paste", objectKey: "f/x1y2.png", url: "https://i.example.net/f/x1y2.png", deletable: false },
         ],
       });
     }
@@ -220,6 +224,18 @@ describe("upload", () => {
     assert.ok(!received.some((request) => request.url.startsWith("/v1/uploads")));
     // Keeping the file is fine anywhere.
     assert.equal((await cli(["upload", path.join(dir, "a.png"), "-d", "Cloud", "--expires", "0"], loggedIn())).code, 0);
+  });
+
+  test("--folder and --expires are refused for a custom uploader before anything is sent", async () => {
+    received.length = 0;
+    const folder = await cli(["upload", path.join(dir, "a.png"), "-d", "Paste", "--folder", "docs"], loggedIn());
+    assert.equal(folder.code, 2);
+    assert.match(folder.err, /^aktar: "Paste" is a custom uploader: its server names its files and has no keys or folders, so --folder doesn't work with it\.$/m);
+    const expires = await cli(["upload", path.join(dir, "a.png"), "-d", "Paste", "--expires", "7"], loggedIn());
+    assert.equal(expires.code, 2);
+    assert.match(expires.err, /^aktar: "Paste" is a custom uploader, which can't delete files after a while, so --expires doesn't work with it\.$/m);
+    assert.ok(!received.some((request) => request.url.startsWith("/v1/uploads")));
+    assert.equal((await cli(["upload", path.join(dir, "a.png"), "-d", "Paste"], loggedIn())).code, 0);
   });
 
   test("a 409 from Aktar is one plain line and exit 1", async () => {
@@ -433,7 +449,7 @@ describe("short links", () => {
     const json = JSON.parse((await cli(["history", "--json"], loggedIn())).out);
     assert.deepEqual(
       json.map((upload: { shortUrl: string | null }) => upload.shortUrl),
-      [null, SHORT_URL, null, null],
+      [null, SHORT_URL, null, null, null],
     );
   });
 
@@ -582,10 +598,11 @@ describe("listing", () => {
     assert.match(result.out, /^\* Screenshots {2}s3 {2}Cloudflare R2 {2}shots {2}D1$/m);
     assert.match(result.out, /^ {2}Builds {2}s3 {2}Amazon S3 {2}builds {2}D2$/m);
     assert.match(result.out, /^ {2}Cloud {2}webdav {2}WebDAV {2}- {2}D3$/m);
+    assert.match(result.out, /^ {2}Paste {2}http {2}Custom Uploader {2}- {2}D4$/m);
     const json = JSON.parse((await cli(["destinations", "--json"], loggedIn())).out);
     assert.deepEqual(
       json.map((destination: { kind: string }) => destination.kind),
-      ["s3", "s3", "webdav"],
+      ["s3", "s3", "webdav", "http"],
     );
   });
 
@@ -598,6 +615,12 @@ describe("listing", () => {
   test("history lists uploads", async () => {
     const result = await cli(["history", "old"], loggedIn());
     assert.match(result.out, /2026-09-30 {2}old\.png {2}https:\/\/shots\.example\.com\/2026\/09\/old\.png/);
+  });
+
+  test("history --json passes deletable on as Aktar sends it", async () => {
+    const uploads = JSON.parse((await cli(["history", "--json"], loggedIn())).out);
+    assert.equal(uploads.find((upload: { id: string }) => upload.id === PASTE_ID).deletable, false);
+    assert.equal(uploads.find((upload: { id: string }) => upload.id === OLD_ID).deletable, undefined);
   });
 
   test("--help and --version", async () => {
@@ -625,6 +648,17 @@ describe("replace", () => {
     assert.equal(result.code, 0);
     assert.ok(received.some((request) => request.url === "/v1/destinations/D2/objects?key=docs%2Fa.png"));
     assert.equal(JSON.parse(result.out).id, uploadFor("docs/a.png", "D2").id);
+  });
+
+  test("refuses a custom uploader's uploads and keys before sending anything", async () => {
+    received.length = 0;
+    for (const args of [[PASTE_ID], ["https://i.example.net/f/x1y2.png"], ["f/x1y2.png", "-d", "Paste"]]) {
+      const [target, ...rest] = args;
+      const result = await cli(["replace", target, path.join(dir, "a.png"), ...rest], loggedIn());
+      assert.equal(result.code, 2, target);
+      assert.match(result.err, /^aktar: "Paste" is a custom uploader: its server names its files and has no keys or folders, so its files can't be replaced\. Upload the new file instead; it gets a new link\.$/m);
+    }
+    assert.ok(!received.some((request) => request.url.includes("/replace") || request.url.includes("/objects")));
   });
 
   test("rejects bad usage", async () => {

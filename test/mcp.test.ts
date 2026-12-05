@@ -14,6 +14,7 @@ import { run, VERSION, type IO } from "../src/run.js";
 const TOKEN = "test-token";
 const UPLOAD_ID = "0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1";
 const SHORT_URL = "https://s.example.com/x7Kp2";
+const PASTE_ID = "3C2B1A09-8F7E-4D6C-9B5A-4E3D2C1B0A99";
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
 const received: { method: string; url: string; body: string }[] = [];
 
@@ -59,10 +60,17 @@ const server = http.createServer((req, res) => {
             { id: "D2", name: "Builds", provider: "amazonS3", providerName: "Amazon S3", bucket: "builds", publicBaseURL: "https://builds.example.com", isDefault: false },
             { id: "D3", name: "Server", kind: "sftp", provider: "sftp", providerName: "SFTP", bucket: "/var/www/files", publicBaseURL: "https://files.example.org", isDefault: false },
             { id: "D4", name: "Later", kind: "ipfs", provider: "ipfs", providerName: "IPFS", bucket: "", publicBaseURL: "https://later.example.org", isDefault: false },
+            { id: "D5", name: "Paste", kind: "http", provider: "customHTTP", providerName: "Custom Uploader", bucket: "", publicBaseURL: "", isDefault: false },
           ],
         });
       case "GET /v1/uploads":
-        return send(200, { uploads: [upload("notes.txt"), { ...upload("linked.txt"), id: "6F1E0D2C-8B7A-4E3D-9C1B-0A2F4E6D8C1A", shortUrl: SHORT_URL }] });
+        return send(200, {
+          uploads: [
+            upload("notes.txt"),
+            { ...upload("linked.txt"), id: "6F1E0D2C-8B7A-4E3D-9C1B-0A2F4E6D8C1A", shortUrl: SHORT_URL },
+            { ...upload("paste.txt"), id: PASTE_ID, destinationId: "D5", destinationName: "Paste", objectKey: "f/x1y2.txt", url: "https://i.example.net/f/x1y2.txt", deletable: false },
+          ],
+        });
       case "POST /v1/uploads":
         return send(201, { upload: { ...upload(url.searchParams.get("filename") ?? ""), reused: false } });
       case `POST /v1/uploads/${UPLOAD_ID}/short-link`: {
@@ -386,6 +394,11 @@ describe("tools/call", () => {
     assert.equal(result.structuredContent.uploads[0].formats, undefined);
     assert.equal(result.structuredContent.uploads[0].shortUrl, null);
     assert.equal(result.structuredContent.uploads[1].shortUrl, SHORT_URL);
+    // Older apps don't say, and could delete every upload.
+    assert.deepEqual(
+      result.structuredContent.uploads.map((upload: { deletable: boolean }) => upload.deletable),
+      [true, true, false],
+    );
   });
 
   test("create_short_link returns the short link and the upload", async () => {
@@ -427,7 +440,7 @@ describe("tools/call", () => {
     const listed = await toolResult("list_destinations");
     assert.deepEqual(
       listed.structuredContent.destinations.map((destination: { kind: string }) => destination.kind),
-      ["s3", "s3", "sftp", "ipfs"],
+      ["s3", "s3", "sftp", "ipfs", "http"],
     );
     assert.equal((await toolResult("get_status")).structuredContent.selectedDestinationKind, "s3");
     received.length = 0;
@@ -444,6 +457,31 @@ describe("tools/call", () => {
     const later = await toolResult("create_temporary_link", { key: "a.txt", destination: "Later" });
     assert.equal(later.isError, true);
     assert.equal(later.content[0].text, "This destination can't make temporary links.");
+  });
+
+  test("a custom uploader's missing keys, folders and links are refused before Aktar is asked", async () => {
+    received.length = 0;
+    const prefix = `"Paste" is a custom uploader: its server names its files and has no keys or folders`;
+    const folder = await toolResult("upload_file", { path: path.join(dir, "shared", "notes.txt"), destination: "Paste", folder: "docs" });
+    assert.equal(folder.content[0].text, `${prefix}, so leave folder out.`);
+    const expires = await toolResult("upload_file", { path: path.join(dir, "shared", "notes.txt"), destination: "Paste", expires: 7 });
+    assert.match(expires.content[0].text, /^"Paste" is a custom uploader, which can't delete files after a while/);
+    const listing = await toolResult("list_bucket", { destination: "Paste" });
+    assert.equal(listing.content[0].text, `${prefix}, so there's no bucket to list. Use search_uploads for what was uploaded to it.`);
+    const link = await toolResult("create_temporary_link", { key: "f/x1y2.txt", destination: "Paste" });
+    assert.equal(link.content[0].text, `"Paste" is a custom uploader, which can't make temporary links. Share its public link instead.`);
+    const flags = ["--root", dir, "--allow-delete"];
+    for (const target of [PASTE_ID, "https://i.example.net/f/x1y2.txt", "f/x1y2.txt"]) {
+      const replaced = await toolResult("replace_file", { target, path: path.join(dir, "shared", "notes.txt"), destination: "Paste" }, flags);
+      assert.equal(replaced.isError, true, target);
+      assert.match(replaced.content[0].text, /so its files can't be replaced\. Upload the new file instead/, target);
+    }
+    const deleted = await toolResult("delete_upload", { id: PASTE_ID }, flags);
+    assert.equal(deleted.isError, true);
+    assert.equal(deleted.content[0].text, "This upload has no deletion link, so it can't be deleted from Aktar.");
+    assert.ok(!received.some((request) => request.method !== "GET"));
+    // Uploading without a folder works.
+    assert.equal((await toolResult("upload_file", { path: path.join(dir, "shared", "notes.txt"), destination: "Paste" })).isError, undefined);
   });
 
   test("--log appends each tool call", async () => {

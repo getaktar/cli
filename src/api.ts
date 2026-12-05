@@ -37,17 +37,20 @@ export type Status = {
 /**
  * What kind of storage a destination is (Aktar for Mac 0.23.0 / desktop
  * 0.17.0 and later; older apps only had S3, so the client fills in "s3").
- * Kept open, so a kind a newer app adds passes through as it is.
+ * "http" is a custom uploader (ShareX-style): its server names each file
+ * and answers with the link. Kept open, so a kind a newer app adds passes
+ * through as it is.
  */
-export type DestinationKind = "s3" | "webdav" | "sftp" | (string & {});
+export type DestinationKind = "s3" | "webdav" | "sftp" | "http" | (string & {});
 
 export type Destination = {
   id: string;
   name: string;
   kind: DestinationKind;
-  /** The preset ("cloudflareR2", "webdav", "sftp"...); `kind` says what storage it is. */
+  /** The preset ("cloudflareR2", "webdav", "sftp", "customHTTP"...); `kind` says what storage it is. */
   provider: string;
   providerName: string;
+  /** Empty for WebDAV and custom uploaders; SFTP keeps its base folder here. */
   bucket: string;
   publicBaseURL: string;
   isDefault: boolean;
@@ -55,29 +58,54 @@ export type Destination = {
   useFor?: { kinds: string[]; extensions: string[] } | null;
 };
 
-/** What only some kinds of storage can do; the app answers 409 when one can't. */
-export type Capability = "temporaryLinks" | "expiryRules" | "fileRequests";
+/**
+ * What only some kinds of storage can do; the app answers 409 when one
+ * can't. `keys` and the ones after it need files the client names (keys
+ * and folders), which a custom uploader doesn't have.
+ */
+export type Capability =
+  | "temporaryLinks"
+  | "expiryRules"
+  | "fileRequests"
+  | "keys"
+  | "listing"
+  | "folders"
+  | "replace"
+  | "move"
+  | "exists";
 
-/** Kinds known to lack temporary links, Delete after and file requests (docs/storage-backends.md). */
-const PLAIN_KINDS: Record<string, string> = { webdav: "WebDAV", sftp: "SFTP" };
+/** Kinds known to lack temporary links, Delete after and file requests (docs/storage-backends.md), by name. */
+const PLAIN_KINDS: Record<string, string> = { webdav: "WebDAV", sftp: "SFTP", http: "custom uploader" };
+
+/** Kinds whose server names the files, so there are no keys or folders to work with either. */
+const KEYLESS_KINDS = new Set(["http"]);
+
+const KEYED_CAPABILITIES = new Set<Capability>(["keys", "listing", "folders", "replace", "move", "exists"]);
 
 /**
- * Whether a destination can do `capability`. Only S3 can do any of them;
- * a kind this client doesn't know yet is left to the app to refuse.
+ * Whether a destination can do `capability`. Only S3 can do all of them,
+ * WebDAV and SFTP only what needs keys, a custom uploader none; a kind
+ * this client doesn't know yet is left to the app to refuse.
  */
-export function supports(destination: Pick<Destination, "kind">, _capability: Capability): boolean {
-  return !(destination.kind in PLAIN_KINDS);
+export function supports(destination: Pick<Destination, "kind">, capability: Capability): boolean {
+  if (KEYLESS_KINDS.has(destination.kind)) return false;
+  return !(destination.kind in PLAIN_KINDS) || KEYED_CAPABILITIES.has(capability);
 }
 
-/** "WebDAV", "SFTP", "S3", or the kind itself, for messages. */
+/** "WebDAV", "SFTP", "custom uploader", "S3", or the kind itself, for messages. */
 export function kindName(kind: DestinationKind): string {
   return PLAIN_KINDS[kind] ?? (kind === "s3" ? "S3" : kind);
 }
 
-/** "a WebDAV", "an SFTP", "an S3": the kind's name with its article, for messages. */
+/** "a WebDAV", "an SFTP", "an S3", "a custom uploader": the kind's name with its article, for messages. */
 export function aKindName(kind: DestinationKind): string {
   const name = kindName(kind);
   return `${/^(S|[AEIOU])/i.test(name) && !/^(s[aeiouy]|u)/i.test(name) ? "an" : "a"} ${name}`;
+}
+
+/** "a WebDAV destination", "an SFTP destination", "a custom uploader": what a destination is, for messages. */
+export function aDestinationKind(kind: DestinationKind): string {
+  return KEYLESS_KINDS.has(kind) ? aKindName(kind) : `${aKindName(kind)} destination`;
 }
 
 /** Every destination has `kind`: older apps leave it out, and they only had S3. */
@@ -88,6 +116,7 @@ function withKind(destination: Omit<Destination, "kind"> & { kind?: string | nul
 export type Upload = {
   id: string;
   filename: string;
+  /** For a custom uploader, just the link's path: always use `url` for the link. */
   objectKey: string;
   url: string;
   destinationId: string;
@@ -103,7 +132,18 @@ export type Upload = {
   shortUrl?: string | null;
   /** Only right after an upload: Aktar tried to make a short link and couldn't, so the links are the original ones. */
   shortLinkError?: string;
+  /**
+   * Whether Aktar can delete the upload's file: false for a custom
+   * uploader's upload without a deletion link. Older apps leave it out,
+   * which means true (see `isDeletable`).
+   */
+  deletable?: boolean;
 };
+
+/** Whether Aktar can delete an upload's file; older apps don't say, and could delete every one. */
+export function isDeletable(upload: Pick<Upload, "deletable">): boolean {
+  return upload.deletable !== false;
+}
 
 export type ShortLink = {
   id: string;
@@ -307,7 +347,7 @@ export class Client {
     return withReused(response);
   }
 
-  /** Writes `file` over the object at `key`, which keeps its link. */
+  /** Writes `file` over the object at `key`, which keeps its link. Not for custom uploaders, which have no keys. */
   async replaceObject(destinationId: string, key: string, file: FileSource, onProgress?: (fraction: number) => void) {
     const response = await this.request<UploadReply>("PUT", `destinations/${encodeURIComponent(destinationId)}/objects`, {
       query: { key },
@@ -316,7 +356,10 @@ export class Client {
     return withReused(response);
   }
 
-  /** Deletes an upload's file from its bucket and the entry from history. */
+  /**
+   * Deletes an upload's file from its storage (a custom uploader's through
+   * its deletion link) and the entry from history.
+   */
   deleteUpload(id: string) {
     return this.request<{ deleted: string }>("DELETE", `uploads/${encodeURIComponent(id)}`);
   }
