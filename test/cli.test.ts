@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, describe, test } from "node:test";
+import { aDestinationKind, aKindName, capabilitiesOf, isDeletable, supports } from "../src/api.js";
 import { run, VERSION, type IO } from "../src/run.js";
 
 // A stand-in for Aktar's local API: the same routes, auth and error shapes.
@@ -25,6 +26,9 @@ const SHORT_ID = "6F1E0D2C-8B7A-4E3D-9C1B-0A2F4E6D8C1A";
 const BUILD_ID = "9A8B7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C6D";
 const SHORT_URL = "https://s.example.com/x7Kp2";
 const PASTE_ID = "3C2B1A09-8F7E-4D6C-9B5A-4E3D2C1B0A99";
+const AWAY_ID = "7D6C5B4A-3E2F-4A1B-9C8D-7E6F5A4B3C2D";
+/** The bodies of PATCH /v1/uploads/{id}. */
+const patches: unknown[] = [];
 
 /** An upload whose short link `formats` already use, as the app sends it. */
 function shortened(upload: ReturnType<typeof uploadFor>) {
@@ -92,10 +96,12 @@ const server = http.createServer((req, res) => {
       return send(200, {
         uploads: [
           { ...uploadFor("old.png"), id: OLD_ID },
-          { ...shortened(uploadFor("linked.png")), id: SHORT_ID },
+          { ...shortened(uploadFor("linked.png")), id: SHORT_ID, starred: true, tags: ["bug", "q4 launch"] },
           { ...uploadFor("build.zip", "D2"), id: BUILD_ID },
           { ...uploadFor("\u001b]52;c;cm0gLXJm\u0007x.png"), id: "U-escape" },
           { ...uploadFor("paste.png", "D4"), id: PASTE_ID, destinationName: "Paste", objectKey: "f/x1y2.png", url: "https://i.example.net/f/x1y2.png", deletable: false },
+          // Synced from another Mac whose destination isn't on this one.
+          { ...uploadFor("away.png"), id: AWAY_ID, origin: "Studio Mac", destinationAvailable: false },
         ],
       });
     }
@@ -131,6 +137,11 @@ const server = http.createServer((req, res) => {
     if (req.method === "POST" && url.pathname === "/v1/uploads/clipboard") {
       const upload = uploadFor("clipboard.png");
       return send(201, { upload: url.searchParams.get("short") === "1" ? shortened(upload) : upload });
+    }
+    if (req.method === "PATCH" && url.pathname === `/v1/uploads/${OLD_ID}`) {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      patches.push(body);
+      return send(200, { ...uploadFor("old.png"), id: OLD_ID, starred: body.starred ?? false, note: null, tags: body.addTags ?? [], collections: [] });
     }
     if (req.method === "POST" && url.pathname === `/v1/uploads/${OLD_ID}/replace`) return send(200, { upload: { ...uploadFor("old.png"), id: OLD_ID } });
     if (req.method === "PUT" && url.pathname === "/v1/destinations/D2/objects") {
@@ -444,12 +455,12 @@ describe("short links", () => {
 
   test("history shows short links, and --json always has shortUrl", async () => {
     const text = await cli(["history"], loggedIn());
-    assert.match(text.out, new RegExp(`linked\\.png {2}https://shots\\.example\\.com/2026/09/linked\\.png {2}${SHORT_URL}$`, "m"));
+    assert.match(text.out, new RegExp(`linked\\.png {2}https://shots\\.example\\.com/2026/09/linked\\.png {2}${SHORT_URL}( {2}#.*)?$`, "m"));
     assert.match(text.out, /old\.png {2}https:\/\/shots\.example\.com\/2026\/09\/old\.png$/m);
     const json = JSON.parse((await cli(["history", "--json"], loggedIn())).out);
     assert.deepEqual(
       json.map((upload: { shortUrl: string | null }) => upload.shortUrl),
-      [null, SHORT_URL, null, null, null],
+      [null, SHORT_URL, null, null, null, null],
     );
   });
 
@@ -617,6 +628,40 @@ describe("listing", () => {
     assert.match(result.out, /2026-09-30 {2}old\.png {2}https:\/\/shots\.example\.com\/2026\/09\/old\.png/);
   });
 
+  test("history shows stars, tags and uploads from other devices", async () => {
+    const result = await cli(["history"], loggedIn());
+    assert.match(result.out, /^2026-09-30 {2}\* linked\.png {2}\S+ {2}https:\/\/s\.example\.com\/x7Kp2 {2}#bug #q4-launch$/m);
+    assert.match(result.out, /^2026-09-30 {2}away\.png {2}\S+ {2}\(from Studio Mac, not on this device\)$/m);
+  });
+
+  test("history --tag and --starred filter in the app", async () => {
+    received.length = 0;
+    await cli(["history", "invoice", "--tag", "bug", "--tag", "q4 launch", "--starred"], loggedIn());
+    const sent = new URL(received.find((request) => request.url.startsWith("/v1/uploads"))?.url ?? "", "http://localhost");
+    assert.deepEqual(sent.searchParams.getAll("tag"), ["bug", "q4 launch"]);
+    assert.equal(sent.searchParams.get("starred"), "1");
+    assert.equal(sent.searchParams.get("query"), 'invoice tag:bug tag:"q4 launch" is:starred');
+    assert.equal((await cli(["history", "--tag", " "], loggedIn())).code, 2);
+  });
+
+  test("tag, untag, star and unstar change an upload", async () => {
+    patches.length = 0;
+    const tagged = await cli(["tag", OLD_ID, "bug", "ui"], loggedIn());
+    assert.equal(tagged.code, 0);
+    assert.equal(tagged.out, "old.png: #bug #ui\n");
+    await cli(["untag", uploadFor("old.png").url, "bug"], loggedIn());
+    const starred = await cli(["star", OLD_ID], loggedIn());
+    assert.equal(starred.out, "old.png: starred\n");
+    await cli(["unstar", OLD_ID, "--json"], loggedIn());
+    assert.deepEqual(patches, [{ addTags: ["bug", "ui"] }, { removeTags: ["bug"] }, { starred: true }, { starred: false }]);
+    assert.equal((await cli(["tag", OLD_ID], loggedIn())).code, 2);
+    assert.equal((await cli(["star", "nope"], loggedIn())).code, 2);
+    // An app from before the Library doesn't know the route.
+    const old = await cli(["star", BUILD_ID], loggedIn());
+    assert.equal(old.code, 1);
+    assert.match(old.err, /Update to Aktar for Mac 0\.28\.0/);
+  });
+
   test("history --json passes deletable on as Aktar sends it", async () => {
     const uploads = JSON.parse((await cli(["history", "--json"], loggedIn())).out);
     assert.equal(uploads.find((upload: { id: string }) => upload.id === PASTE_ID).deletable, false);
@@ -661,10 +706,51 @@ describe("replace", () => {
     assert.ok(!received.some((request) => request.url.includes("/replace") || request.url.includes("/objects")));
   });
 
+  test("refuses an upload whose destination isn't on this device", async () => {
+    received.length = 0;
+    const result = await cli(["replace", AWAY_ID, path.join(dir, "a.png")], loggedIn());
+    assert.equal(result.code, 2);
+    assert.match(result.err, /^aktar: This upload's destination isn't on this device\.$/m);
+    assert.ok(!received.some((request) => request.url.includes("/replace")));
+  });
+
   test("rejects bad usage", async () => {
     assert.equal((await cli(["replace", OLD_ID], loggedIn())).code, 2);
     assert.equal((await cli(["replace", OLD_ID, path.join(dir, "missing.png")], loggedIn())).code, 2);
     assert.equal((await cli(["replace", OLD_ID, path.join(dir, "a.png"), "--expires", "7"], loggedIn())).code, 2);
     assert.equal((await cli(["replace", "https://cdn.example.com/nope.png", path.join(dir, "a.png")], loggedIn())).code, 2);
+  });
+});
+
+describe("destination kinds", () => {
+  test("human names, from the preset and the custom uploader too", () => {
+    assert.equal(aDestinationKind({ kind: "ftp", provider: "ftps" }), "an FTPS destination");
+    assert.equal(aDestinationKind({ kind: "ftp", provider: "ftp" }), "an FTP destination");
+    assert.equal(aDestinationKind({ kind: "webdav", provider: "nextcloud" }), "a Nextcloud destination");
+    assert.equal(aDestinationKind({ kind: "http", provider: "customHTTP", uploadProvider: "imgur" }), "an Imgur uploader");
+    assert.equal(aDestinationKind("http"), "a custom uploader");
+    assert.deepEqual(
+      ["scp", "github", "immich", "pcloud", "local", "s3", "sftp"].map((kind) => aKindName(kind)),
+      ["an SCP", "a GitHub", "an Immich", "a pCloud", "a folder", "an S3", "an SFTP"],
+    );
+  });
+
+  test("capabilities from the app win; without them, the kind's", () => {
+    assert.equal(capabilitiesOf({ kind: "s3" }).temporaryLinks, true);
+    assert.equal(capabilitiesOf({ kind: "webdav" }).expiryRules, false);
+    assert.equal(capabilitiesOf({ kind: "webdav" }).keys, true);
+    assert.equal(capabilitiesOf({ kind: "http" }).keyLinks, false);
+    assert.equal(capabilitiesOf({ kind: "s3", capabilities: { temporaryLinks: false } }).temporaryLinks, false);
+    // A kind this client doesn't know gets nothing it could get wrong.
+    const unknown = capabilitiesOf({ kind: "teleport" });
+    assert.deepEqual([unknown.keys, unknown.list, unknown.temporaryLinks, unknown.expiryRules], [false, false, false, false]);
+    assert.equal(supports({ kind: "scp" }, "listing"), false);
+    assert.equal(supports({ kind: "scp" }, "replace"), true);
+    assert.equal(supports({ kind: "pcloud" }, "keyLinks"), false);
+  });
+
+  test("an upload not on this device can't be deleted here", () => {
+    assert.equal(isDeletable({ deletable: true, destinationAvailable: false }), false);
+    assert.equal(isDeletable({}), true);
   });
 });

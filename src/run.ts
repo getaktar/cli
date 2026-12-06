@@ -3,12 +3,23 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import { AktarError, Client, DEFAULT_PORT, aDestinationKind, supports, type Destination, type OutputFormat, type Upload } from "./api.js";
+import {
+  AktarError,
+  Client,
+  DEFAULT_PORT,
+  NOT_ON_THIS_DEVICE_MESSAGE,
+  aDestinationKind,
+  isOnThisDevice,
+  supports,
+  type Destination,
+  type OutputFormat,
+  type Upload,
+} from "./api.js";
 import { configPath, loadConnection, parsePort, removeConnection, saveConnection } from "./config.js";
 import { DEFAULT_MAX_LINK_MINUTES, mcpRoots, serveMCP } from "./mcp.js";
 import { encodeQR, qrPNG, qrText } from "./qr.js";
 
-export const VERSION = "0.9.0";
+export const VERSION = "0.10.0";
 
 /** What `run` talks to, so tests can pass their own. */
 export type IO = {
@@ -39,8 +50,12 @@ Usage:
   aktar login [--token <token>]      Save the token from Aktar's Settings > Integrations
   aktar logout                       Forget the saved token
   aktar status                       Check the connection to Aktar
-  aktar destinations                 List destinations and their kind of storage (s3, webdav, sftp, http)
-  aktar history [search]             List recent uploads
+  aktar destinations                 List destinations and their kind of storage (s3, webdav, sftp, ftp, scp,
+                                     github, immich, pcloud, local, http)
+  aktar history [search]             List recent uploads; search takes Aktar's syntax (tag:bug is:starred
+                                     in:design type:image dest:r2 after:2026-11-01 ...)
+  aktar tag <upload> <tag>...        Tag an upload from history (its ID or link); untag removes tags
+  aktar star <upload>                Star an upload from history; unstar removes the star
   aktar mcp [options]                Run an MCP server on stdio, for AI agents (Claude, Cursor, VS Code...)
   aktar skill                        Print the agent skill (SKILL.md) that teaches agents to use aktar
 
@@ -68,8 +83,12 @@ MCP options:
       --max-link-minutes <n>   Longest temporary link create_temporary_link makes (default ${DEFAULT_MAX_LINK_MINUTES}, at most 10080)
       --log <file>             Append each tool call to this file
 
+History options:
+  -n, --limit <n>              Uploads to list (default 20)
+      --tag <name>             Only uploads with this tag (repeat for more: all of them)
+      --starred                Only starred uploads
+
 Other options:
-  -n, --limit <n>              Uploads to list with history (default 20)
       --json                   Print JSON instead of text
       --port <port>            Aktar's local API port (default ${DEFAULT_PORT})
   -h, --help                   Show this help
@@ -99,6 +118,8 @@ export async function run(argv: string[], io: IO): Promise<number> {
         png: { type: "string" },
         clipboard: { type: "boolean" },
         limit: { type: "string", short: "n" },
+        tag: { type: "string", multiple: true },
+        starred: { type: "boolean" },
         json: { type: "boolean" },
         token: { type: "string" },
         port: { type: "string" },
@@ -151,6 +172,12 @@ export async function run(argv: string[], io: IO): Promise<number> {
         return await destinations(options, io, out);
       case "history":
         return await history(args, options, io, out);
+      case "tag":
+      case "untag":
+        return await tag(command, args, options, io, out);
+      case "star":
+      case "unstar":
+        return await star(command, args, options, io, out);
       case "mcp":
         return await mcp(args, options, io);
       case "skill":
@@ -188,6 +215,8 @@ type Options = {
   png?: string;
   clipboard?: boolean;
   limit?: string;
+  tag?: string[];
+  starred?: boolean;
   json?: boolean;
   token?: string;
   port?: string;
@@ -321,6 +350,7 @@ async function replace(args: string[], options: Options, io: IO, out: (t: string
             : `No upload with that link in Aktar's history. Pass its key with -d <destination> instead.`,
         );
       }
+      if (!isOnThisDevice(match)) throw new UsageError(NOT_ON_THIS_DEVICE_MESSAGE);
       const destination = (await aktar.destinations()).find((candidate) => candidate.id === match.destinationId);
       if (destination && !supports(destination, "replace")) throw new UsageError(noReplaceMessage(destination));
       replaced = await aktar.replaceUpload(match.id, file, onProgress);
@@ -391,21 +421,21 @@ export function plain(text: string, { lines = false } = {}): string {
 
 /** Why --expires doesn't apply to a destination whose kind has no Delete after. */
 function noExpiryMessage(destination: Destination) {
-  return `"${destination.name}" is ${aDestinationKind(destination.kind)}, which can't delete files after a while, so --expires doesn't work with it.`;
+  return `"${destination.name}" is ${aDestinationKind(destination)}, which can't delete files after a while, so --expires doesn't work with it.`;
 }
 
 /** The start of why a key or folder doesn't apply to a destination whose server names its files (a custom uploader). */
-function keylessMessage(destination: Pick<Destination, "name" | "kind">) {
-  return `"${destination.name}" is ${aDestinationKind(destination.kind)}: its server names its files and has no keys or folders`;
+function keylessMessage(destination: Pick<Destination, "name" | "kind"> & Partial<Destination>) {
+  return `"${destination.name}" is ${aDestinationKind(destination)}: its server names its files and has no keys or folders`;
 }
 
 /** Why a destination's files can't be replaced: upload the new file instead. */
-function noReplaceMessage(destination: Pick<Destination, "name" | "kind">) {
+function noReplaceMessage(destination: Pick<Destination, "name" | "kind"> & Partial<Destination>) {
   return `${keylessMessage(destination)}, so its files can't be replaced. Upload the new file instead; it gets a new link.`;
 }
 
 /** The destination selected in Aktar, or null when there's none. One missing from the list is left to the app (kind "s3"). */
-async function selectedDestination(aktar: Client): Promise<Pick<Destination, "id" | "name" | "kind"> | null> {
+async function selectedDestination(aktar: Client): Promise<(Pick<Destination, "id" | "name" | "kind"> & Partial<Destination>) | null> {
   const [{ defaultDestinationId: selected }, all] = await Promise.all([aktar.status(), aktar.destinations()]);
   if (!selected) return null;
   return all.find((destination) => destination.id === selected) ?? { id: selected, name: "", kind: "s3" };
@@ -600,16 +630,72 @@ async function destinations(options: Options, io: IO, out: (t: string) => void) 
 async function history(args: string[], options: Options, io: IO, out: (t: string) => void) {
   const limit = options.limit === undefined ? 20 : Number(options.limit);
   if (!Number.isInteger(limit) || limit < 1) throw new UsageError("--limit must be a positive number.");
+  const tags = (options.tag ?? []).map((name) => name.trim());
+  if (tags.some((name) => !name)) throw new UsageError("--tag needs a tag name.");
   const aktar = await client(options, io);
   const destinationId = options.destination ? (await findDestination(aktar, options.destination)).id : undefined;
-  const uploads = await aktar.uploads({ query: args.join(" ") || undefined, destinationId, limit });
+  // Older apps ignore tag and starred, so the search syntax says the same: they match nothing there rather than everything.
+  const filters = [...tags.map((name) => `tag:${quoted(name)}`), ...(options.starred ? ["is:starred"] : [])];
+  const query = [...args, ...filters].join(" ") || undefined;
+  const uploads = await aktar.uploads({ query, destinationId, limit, tag: tags.length > 0 ? tags : undefined, starred: options.starred });
   if (options.json) {
     out(JSON.stringify(uploads, null, 2));
     return EXIT.ok;
   }
   if (uploads.length === 0) out("No uploads found.");
-  for (const upload of uploads) {
-    out(plain(`${upload.createdAt.slice(0, 10)}  ${upload.filename}  ${upload.url}${upload.shortUrl ? `  ${upload.shortUrl}` : ""}`));
+  for (const upload of uploads) out(plain(historyLine(upload)));
+  return EXIT.ok;
+}
+
+/** A search term's value, quoted when it has a space. */
+function quoted(value: string) {
+  return /[\s"]/.test(value) ? `"${value.replace(/"/g, "")}"` : value;
+}
+
+/** One upload in `aktar history`: date, star, name, link, short link, tags, and where it came from. */
+function historyLine(upload: Upload) {
+  const parts = [upload.createdAt.slice(0, 10), `${upload.starred ? "* " : ""}${upload.filename}`, upload.url];
+  if (upload.shortUrl) parts.push(upload.shortUrl);
+  if (upload.tags && upload.tags.length > 0) parts.push(upload.tags.map((name) => `#${name.replace(/\s+/g, "-")}`).join(" "));
+  if (!isOnThisDevice(upload)) parts.push(`(from ${upload.origin || "another device"}, not on this device)`);
+  else if (upload.origin) parts.push(`(from ${upload.origin})`);
+  return parts.join("  ");
+}
+
+// MARK: - tag, star
+
+/** The upload a tag or star command is about, by its ID, link or short link. */
+async function libraryTarget(aktar: Client, target: string | undefined, usage: string) {
+  if (!target || (!UPLOAD_ID.test(target) && !/^https?:\/\//i.test(target))) throw new UsageError(`Pass an upload ID or link from aktar history: ${usage}.`);
+  const match = await findUpload(aktar, target);
+  if (!match) {
+    throw new UsageError(UPLOAD_ID.test(target) ? `No upload with ID ${target} in Aktar's history.` : "No upload with that link in Aktar's history.");
   }
+  return match;
+}
+
+/** `aktar tag <upload> <tag>...` adds tags (new names become tags), `aktar untag` removes them. */
+async function tag(command: string, args: string[], options: Options, io: IO, out: (t: string) => void) {
+  const usage = `aktar ${command} <upload-id|link> <tag>...`;
+  const [target, ...names] = args;
+  const tags = names.map((name) => name.trim()).filter(Boolean);
+  if (tags.length === 0) throw new UsageError(`Name at least one tag: ${usage}.`);
+  const aktar = await client(options, io);
+  const match = await libraryTarget(aktar, target, usage);
+  const updated = await aktar.updateUpload(match.id, command === "tag" ? { addTags: tags } : { removeTags: tags });
+  if (options.json) out(JSON.stringify(updated, null, 2));
+  else out(plain(`${updated.filename}: ${updated.tags && updated.tags.length > 0 ? updated.tags.map((name) => `#${name.replace(/\s+/g, "-")}`).join(" ") : "no tags"}`));
+  return EXIT.ok;
+}
+
+/** `aktar star <upload>` stars it, `aktar unstar` takes the star off. */
+async function star(command: string, args: string[], options: Options, io: IO, out: (t: string) => void) {
+  const usage = `aktar ${command} <upload-id|link>`;
+  if (args.length !== 1) throw new UsageError(`Pass one upload: ${usage}.`);
+  const aktar = await client(options, io);
+  const match = await libraryTarget(aktar, args[0], usage);
+  const updated = await aktar.updateUpload(match.id, { starred: command === "star" });
+  if (options.json) out(JSON.stringify(updated, null, 2));
+  else out(plain(`${updated.filename}: ${updated.starred ? "starred" : "not starred"}`));
   return EXIT.ok;
 }

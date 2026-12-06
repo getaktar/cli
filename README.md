@@ -5,7 +5,7 @@
 <h1 align="center">Aktar CLI</h1>
 
 <p align="center">
-  Upload files to your own S3, Cloudflare R2 or Backblaze B2 bucket from the terminal, and get the link.
+  Upload files to your own storage (S3, Cloudflare R2, Backblaze B2, WebDAV, SFTP, FTP, GitHub and more) from the terminal, and get the link.
 </p>
 
 <p align="center">
@@ -66,6 +66,10 @@ aktar upload photo.jpg --json               # full details as JSON
 aktar status                                # which Aktar and destination you're connected to
 aktar destinations                          # list destinations and their kind (* marks the selected one)
 aktar history invoice -n 5                  # search recent uploads
+aktar history 'tag:bug type:image after:2026-11-01'  # Aktar's search syntax
+aktar history --tag bug --starred           # starred uploads tagged bug
+aktar tag 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1 bug ui  # tag an upload (untag removes)
+aktar star 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1     # star an upload (unstar removes)
 aktar replace 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1 v2.png  # new file, same link
 aktar replace docs/guide.pdf guide.pdf -d Docs  # replace a key in a destination's bucket
 aktar qr https://example.com                # a QR code of any link or text
@@ -77,7 +81,15 @@ Without `-d`, files go to the destination selected in Aktar's menu bar. Uploads 
 
 `--format` chooses what's printed: `url` (default), `markdown`, `html`, or `custom` (your template from Aktar). `--expires` takes 1, 3, 7, 14, 30, 60, 90, 180 or 365 days and needs Aktar's auto-delete rule for that duration on the destination; without it, files are kept. Aktar apps from before the longer durations accept only 1, 7, 14 and 30, and a bucket they set up has only those four rules: Check Again under Auto-Delete in the destination's settings adds the rest.
 
-Each destination has a kind of storage: `s3` (Cloudflare R2, Amazon S3, Backblaze B2, MinIO and other S3-compatible storage), `webdav` (Aktar for Mac 0.23.0 / Windows and Linux 0.17.0 and later), `sftp` (a later Aktar) or `http`, a custom uploader (a ShareX-style HTTP upload server, in a later Aktar); older apps only have `s3`. `aktar destinations` shows it next to the provider, and `--json` has it as `kind`. WebDAV and SFTP destinations and custom uploaders can't delete files after a while or make temporary links, so `aktar upload -d <destination> --expires` is refused for them before anything is uploaded. A custom uploader's server names each file and returns its link, so it has no keys or folders either: `--folder` and `aktar replace` are refused for it, and its uploads can be deleted from Aktar only when the server gave a deletion link (`"deletable": false` in `aktar history --json` when it didn't; older apps leave `deletable` out, which means they can be deleted). When Aktar itself turns a request down because the destination can't do it (HTTP 409), `aktar` prints Aktar's message on one line and exits 1.
+Each destination has a kind of storage: `s3` (Cloudflare R2, Amazon S3, Backblaze B2, MinIO and other S3-compatible storage), `webdav` (Aktar for Mac 0.23.0 / Windows and Linux 0.17.0 and later; Nextcloud too, provider `nextcloud`), `sftp`, `http` (a custom uploader: a ShareX-style HTTP upload server, or Imgur with `uploadProvider` `imgur`), and from Aktar for Mac 0.28.0 / Windows and Linux 0.22.0 `ftp` (FTP and FTPS, provider `ftps`), `scp`, `github`, `immich`, `pcloud` and `local` (a folder on that computer); older apps only have `s3`. `aktar destinations` shows it next to the provider, and `--json` has it as `kind`. Newer apps also say what each destination can do in `capabilities` (`keys`, `list`, `temporaryLinks`, `expiryRules`, `keyLinks`, `delete`...); with older apps `aktar` goes by the kind, and a kind it doesn't know gets no temporary links, Delete after, folders or browsing. Only S3 destinations delete files after a while or make temporary links, so `aktar upload -d <destination> --expires` is refused for the others before anything is uploaded. A custom uploader's or Immich's server names each file and returns its link, so it has no keys or folders either: `--folder` and `aktar replace` are refused for it, and its uploads can be deleted from Aktar only when the server gave a deletion link (`"deletable": false` in `aktar history --json` when it didn't; older apps leave `deletable` out, which means they can be deleted). Always use an upload's `url`: for some kinds (pCloud, Nextcloud share links, a folder without a public base URL) it isn't the public base URL plus the key. When Aktar itself turns a request down because the destination can't do it (HTTP 409), `aktar` prints Aktar's message on one line and exits 1.
+
+### Tags, stars and other devices
+
+With Aktar for Mac 0.28.0 / Windows and Linux 0.22.0, `aktar history [search]` takes the app's search syntax: words match names, notes, tags and the text in images, and `tag:bug`, `-tag:bug`, `in:"Q4 launch"` (a collection), `is:starred`, `has:note`, `has:tag`, `has:text`, `type:image` (`video`, `audio`, `pdf`, `text`, `archive`, `other`), `dest:r2`, `after:2026-11-01` and `before:2026-12-01` filter. `--tag <name>` (repeatable) and `--starred` filter too. `aktar history` marks starred uploads with `*` and lists their tags as `#tag`; `--json` has `starred`, `note`, `tags` and `collections`.
+
+`aktar tag <upload> <tag>...` adds tags to an upload from history (by ID, link or short link; a new name becomes a tag), `aktar untag` removes them, `aktar star` and `aktar unstar` star it or take the star off. `--json` prints the upload. Older apps answer that they need updating.
+
+With history sync, uploads from your other devices show up in `aktar history` with where they came from (`origin`). One whose destination isn't on this computer (`"destinationAvailable": false`) can't be replaced or deleted here: `aktar replace` refuses it, and so do the MCP tools.
 
 `--name` uploads a single file under another name: it's what `{filename}` and `{ext}` in the destination's path template become, and what Aktar's history shows. If the name has no extension, the file's own is added (`--name cover` uploads `IMG_4021.jpg` as `cover.jpg`); if it has one, it's used as given. With `--folder`, it's the name inside the folder.
 
@@ -178,18 +190,18 @@ Without a global install, use `"command": "npx", "args": ["-y", "@getaktar/cli",
 |---|---|
 | `upload_file` | Upload a file (destination, name, folder, expiry, short link optional) and return its link, Markdown and HTML |
 | `upload_clipboard` | Upload what's on the clipboard (left out with `--root`) |
-| `replace_file` | Write a new file over an upload or any file in a bucket, keeping its link (not for custom uploaders; only with `--allow-replace` or `--allow-delete`; Mac 0.14.0 / Windows 0.7.0) |
+| `replace_file` | Write a new file over an upload or any file in a bucket, keeping its link (not for custom uploaders or Immich, or uploads whose destination isn't on this device; only with `--allow-replace` or `--allow-delete`; Mac 0.14.0 / Windows 0.7.0) |
 | `create_short_link` | A short link for an upload, from its destination's link shortener |
-| `search_uploads` | Search upload history (with each upload's short link) |
-| `list_destinations` | Destinations, their kind (`s3`, `webdav`, `sftp`, `http` for a custom uploader) and what file types each is used for |
-| `list_bucket` | Browse a bucket's folders and files (not for custom uploaders, which have none) |
-| `create_temporary_link` | A link that stops working after a while (presigned URL). This gives access: anyone with the link can download the file until it expires, even from a private bucket. At most 60 minutes unless `--max-link-minutes` allows more. Only `s3` destinations; WebDAV, SFTP and custom uploader ones are refused with a plain message |
+| `search_uploads` | Search upload history with Aktar's search syntax (`tag:bug is:starred type:image`...), with each upload's short link, tags, star and note |
+| `list_destinations` | Destinations, their kind (`s3`, `webdav`, `sftp`, `ftp`, `scp`, `github`, `immich`, `pcloud`, `local`, `http` for a custom uploader), what each can do (`capabilities`) and what file types each is used for |
+| `list_bucket` | Browse a bucket's folders and files (not for custom uploaders, Immich or SCP, which can't list) |
+| `create_temporary_link` | A link that stops working after a while (presigned URL). This gives access: anyone with the link can download the file until it expires, even from a private bucket. At most 60 minutes unless `--max-link-minutes` allows more. Only `s3` destinations; the other kinds are refused with a plain message |
 | `get_thumbnail` | A preview image of an upload (Mac 0.13.0 / Windows 0.6.0) |
 | `list_watched_folders` | Watched folders and their status |
 | `pause_watching` | Pause watched folders, for a number of minutes or until resumed (Mac 0.11.0 / Windows 0.4.0) |
 | `resume_watching` | Resume watched folders |
 | `get_status` | Check the connection |
-| `delete_upload` | Delete an upload from its storage (only with `--allow-delete`). A custom uploader's upload only when it has a deletion link (`deletable` in `search_uploads`) |
+| `delete_upload` | Delete an upload from its storage (only with `--allow-delete`). Only uploads with `deletable` in `search_uploads` (not a custom uploader's without a deletion link, or one whose destination isn't on this device) |
 
 Uploading publishes a file, so keep an eye on what your agent sends. Your agent asks before calling a tool unless you allow it, and the server limits what it can reach:
 

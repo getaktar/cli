@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-07
+
 ### Added
 
 - Custom uploader destinations (kind `http`, provider `customHTTP`), the
@@ -18,8 +20,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   uploader's upload without a deletion link): `aktar history --json` passes
   it on, and the MCP `search_uploads` tool always includes it, true when an
   older app leaves it out
+- The destination kinds of Aktar for Mac 0.28.0 / Windows and Linux 0.22.0:
+  `ftp` (FTP and FTPS), `scp`, `github`, `immich`, `pcloud` and `local` (a
+  folder), plus Nextcloud (kind `webdav`) and Imgur (a custom uploader with
+  `uploadProvider: "imgur"`). Messages name them (an FTPS destination, a
+  Nextcloud destination, an Imgur uploader), and the MCP tools and
+  `aktar skill` describe them
+- Destinations' `capabilities` from newer apps decide what `aktar` and the
+  MCP tools offer (temporary links, Delete after, folders, listing,
+  replace). Older apps don't send them: then the kind decides, and a kind
+  this version doesn't know gets no temporary links, Delete after, folders
+  or listing
+- Tags and stars (Aktar for Mac 0.28.0 / Windows and Linux 0.22.0):
+  `aktar history` takes the app's search syntax (`tag:bug`, `in:design`,
+  `is:starred`, `has:note`, `type:image`, `dest:r2`, `after:2026-11-01`...),
+  gains `--tag` (repeatable) and `--starred`, and shows a `*` for starred
+  uploads and their `#tags`. New `aktar tag`, `aktar untag`, `aktar star`
+  and `aktar unstar` change an upload from history. The MCP
+  `search_uploads` tool documents the syntax and returns `tags`, `starred`,
+  `note` and `collections`
+- Uploads synced from another device: `aktar history` says where they came
+  from, and one whose destination isn't on this device
+  (`destinationAvailable: false`) is refused by `aktar replace` and the MCP
+  `replace_file` and `delete_upload` before anything is sent
 
 ### Changed
+
+- `aktar --help` lists the history options under their own heading
 
 - For a custom uploader, `aktar` refuses `--folder` and `--expires` on
   upload and `aktar replace` with a plain message before anything is sent.

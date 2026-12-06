@@ -38,16 +38,46 @@ export type Status = {
  * What kind of storage a destination is (Aktar for Mac 0.23.0 / desktop
  * 0.17.0 and later; older apps only had S3, so the client fills in "s3").
  * "http" is a custom uploader (ShareX-style): its server names each file
- * and answers with the link. Kept open, so a kind a newer app adds passes
- * through as it is.
+ * and answers with the link. Mac 0.28.0 / desktop 0.22.0 add "ftp" (FTP
+ * and FTPS), "scp", "github", "immich", "pcloud" and "local" (a folder on
+ * that computer); Nextcloud is "webdav" and Imgur "http". Kept open, so a
+ * kind a newer app adds passes through as it is.
  */
-export type DestinationKind = "s3" | "webdav" | "sftp" | "http" | (string & {});
+export type DestinationKind = "s3" | "webdav" | "sftp" | "http" | "ftp" | "scp" | "github" | "immich" | "pcloud" | "local" | (string & {});
+
+/**
+ * What a destination can do (Mac 0.28.0 / desktop 0.22.0 send it; older
+ * apps don't, see `capabilitiesOf`). The app answers 409 when one is
+ * missing.
+ */
+export type Capabilities = {
+  /** Aktar names the file and can address it by its key: folders, Replace File, keys in the bucket. */
+  keys: boolean;
+  /** Listing a folder: browsing the bucket. */
+  list: boolean;
+  /** Copying on the server (and so moving). */
+  copy: boolean;
+  /** Renaming on the server (moving without a copy). */
+  rename: boolean;
+  /** Presigned links that stop working. */
+  temporaryLinks: boolean;
+  /** Delete after (bucket lifecycle rules). */
+  expiryRules: boolean;
+  fileRequests: boolean;
+  sharePages: boolean;
+  /** A file's link is the public base URL + its key. Without it, use the upload's `url`, never build one. */
+  keyLinks: boolean;
+  /** Aktar can tell whether a key is taken. */
+  exists: boolean;
+  /** Aktar can delete files there (an upload's own `deletable` says for each). */
+  delete: boolean;
+};
 
 export type Destination = {
   id: string;
   name: string;
   kind: DestinationKind;
-  /** The preset ("cloudflareR2", "webdav", "sftp", "customHTTP"...); `kind` says what storage it is. */
+  /** The preset ("cloudflareR2", "webdav", "nextcloud", "ftps", "customHTTP"...); `kind` says what storage it is. */
   provider: string;
   providerName: string;
   /** Empty for WebDAV and custom uploaders; SFTP keeps its base folder here. */
@@ -56,56 +86,146 @@ export type Destination = {
   isDefault: boolean;
   /** The file types and extensions an upload without a destination goes here for (Mac 0.14.0 / Windows 0.7.0). */
   useFor?: { kinds: string[]; extensions: string[] } | null;
+  /** A custom uploader set up from the app's provider list ("imgur"); null otherwise. */
+  uploadProvider?: string | null;
+  /** What it can do; older apps leave it out. Use `capabilitiesOf`. */
+  capabilities?: Partial<Capabilities> | null;
 };
 
+const ALL: Capabilities = {
+  keys: true,
+  list: true,
+  copy: true,
+  rename: true,
+  temporaryLinks: true,
+  expiryRules: true,
+  fileRequests: true,
+  sharePages: true,
+  keyLinks: true,
+  exists: true,
+  delete: true,
+};
+const NONE: Capabilities = {
+  keys: false,
+  list: false,
+  copy: false,
+  rename: false,
+  temporaryLinks: false,
+  expiryRules: false,
+  fileRequests: false,
+  sharePages: false,
+  keyLinks: false,
+  exists: false,
+  // Each upload's `deletable` says; the app refuses the rest.
+  delete: true,
+};
+const SERVER = { ...ALL, temporaryLinks: false, expiryRules: false, fileRequests: false };
+
 /**
- * What only some kinds of storage can do; the app answers 409 when one
- * can't. `keys` and the ones after it need files the client names (keys
- * and folders), which a custom uploader doesn't have.
+ * What each kind can do when the app doesn't say (apps before Mac 0.28.0 /
+ * desktop 0.22.0, which only have s3, webdav, sftp and http). A kind this
+ * client doesn't know gets nothing it could get wrong: no keys, browsing,
+ * temporary links or Delete after.
  */
-export type Capability =
-  | "temporaryLinks"
-  | "expiryRules"
-  | "fileRequests"
-  | "keys"
-  | "listing"
-  | "folders"
-  | "replace"
-  | "move"
-  | "exists";
+const KIND_CAPABILITIES: Record<string, Capabilities> = {
+  s3: ALL,
+  webdav: SERVER,
+  sftp: SERVER,
+  ftp: SERVER,
+  github: SERVER,
+  local: { ...SERVER, keyLinks: false, sharePages: false },
+  pcloud: { ...SERVER, keyLinks: false, sharePages: false },
+  scp: { ...SERVER, list: false, copy: false, rename: false },
+  http: NONE,
+  immich: NONE,
+};
 
-/** Kinds known to lack temporary links, Delete after and file requests (docs/storage-backends.md), by name. */
-const PLAIN_KINDS: Record<string, string> = { webdav: "WebDAV", sftp: "SFTP", http: "custom uploader" };
-
-/** Kinds whose server names the files, so there are no keys or folders to work with either. */
-const KEYLESS_KINDS = new Set(["http"]);
-
-const KEYED_CAPABILITIES = new Set<Capability>(["keys", "listing", "folders", "replace", "move", "exists"]);
+/** What a destination can do: what the app says, else what its kind can. */
+export function capabilitiesOf(destination: Pick<Destination, "kind"> & { capabilities?: Partial<Capabilities> | null }): Capabilities {
+  const fallback = KIND_CAPABILITIES[destination.kind] ?? NONE;
+  const given = destination.capabilities;
+  if (!given || typeof given !== "object") return fallback;
+  const result = { ...fallback };
+  for (const key of Object.keys(result) as (keyof Capabilities)[]) {
+    if (typeof given[key] === "boolean") result[key] = given[key];
+  }
+  return result;
+}
 
 /**
- * Whether a destination can do `capability`. Only S3 can do all of them,
- * WebDAV and SFTP only what needs keys, a custom uploader none; a kind
- * this client doesn't know yet is left to the app to refuse.
+ * What the commands and tools check before asking the app: a capability,
+ * or "listing" (browsing), "folders" and "replace" (need keys), "move"
+ * (copy or rename on the server).
  */
-export function supports(destination: Pick<Destination, "kind">, capability: Capability): boolean {
-  if (KEYLESS_KINDS.has(destination.kind)) return false;
-  return !(destination.kind in PLAIN_KINDS) || KEYED_CAPABILITIES.has(capability);
+export type Capability = keyof Capabilities | "listing" | "folders" | "replace" | "move";
+
+/** Whether a destination can do `capability`. */
+export function supports(destination: Pick<Destination, "kind"> & { capabilities?: Partial<Capabilities> | null }, capability: Capability): boolean {
+  const can = capabilitiesOf(destination);
+  switch (capability) {
+    case "listing":
+      return can.keys && can.list;
+    case "folders":
+    case "replace":
+      return can.keys;
+    case "move":
+      return can.keys && (can.copy || can.rename);
+    default:
+      return can[capability];
+  }
 }
 
-/** "WebDAV", "SFTP", "custom uploader", "S3", or the kind itself, for messages. */
-export function kindName(kind: DestinationKind): string {
-  return PLAIN_KINDS[kind] ?? (kind === "s3" ? "S3" : kind);
+/** The kind's name by itself, for messages. */
+const KIND_NAMES: Record<string, string> = {
+  s3: "S3",
+  webdav: "WebDAV",
+  sftp: "SFTP",
+  http: "custom uploader",
+  ftp: "FTP",
+  scp: "SCP",
+  github: "GitHub",
+  immich: "Immich",
+  pcloud: "pCloud",
+  local: "folder",
+};
+
+/** Presets that name their storage better than their kind does. */
+const PROVIDER_NAMES: Record<string, string> = { ftps: "FTPS", nextcloud: "Nextcloud" };
+const UPLOAD_PROVIDER_NAMES: Record<string, string> = { imgur: "Imgur" };
+
+type KindInfo = DestinationKind | { kind: DestinationKind; provider?: string; uploadProvider?: string | null };
+
+/**
+ * "S3", "WebDAV", "Nextcloud", "FTPS", "Imgur", "custom uploader",
+ * "folder"... or the kind itself for one this client doesn't know, for
+ * messages. Takes the kind, or a destination for its preset's name.
+ */
+export function kindName(of: KindInfo): string {
+  if (typeof of !== "string") {
+    const byUploader = of.uploadProvider ? UPLOAD_PROVIDER_NAMES[of.uploadProvider] : undefined;
+    const byProvider = of.provider ? PROVIDER_NAMES[of.provider] : undefined;
+    return byUploader ?? byProvider ?? kindName(of.kind);
+  }
+  return KIND_NAMES[of] ?? of;
 }
 
-/** "a WebDAV", "an SFTP", "an S3", "a custom uploader": the kind's name with its article, for messages. */
-export function aKindName(kind: DestinationKind): string {
-  const name = kindName(kind);
-  return `${/^(S|[AEIOU])/i.test(name) && !/^(s[aeiouy]|u)/i.test(name) ? "an" : "a"} ${name}`;
+/** "an S3", "an FTP", "a WebDAV", "a custom uploader": the kind's name with its article, for messages. */
+export function aKindName(of: KindInfo): string {
+  const name = kindName(of);
+  // Acronyms read letter by letter: "an SFTP", "an FTP", but "a GitHub".
+  const acronym = /^[A-Z][A-Z0-9]/.test(name);
+  const vowelSound = acronym ? "AEFHILMNORSX".includes(name[0]) : /^[aeio]/i.test(name) || /^u(?!s|ni)/i.test(name);
+  return `${vowelSound ? "an" : "a"} ${name}`;
 }
 
-/** "a WebDAV destination", "an SFTP destination", "a custom uploader": what a destination is, for messages. */
-export function aDestinationKind(kind: DestinationKind): string {
-  return KEYLESS_KINDS.has(kind) ? aKindName(kind) : `${aKindName(kind)} destination`;
+/** "a WebDAV destination", "an SFTP destination", "a custom uploader", "an Imgur uploader": what a destination is, for messages. */
+export function aDestinationKind(of: KindInfo): string {
+  const kind = typeof of === "string" ? of : of.kind;
+  if (kind === "http") {
+    const uploader = typeof of === "string" || !of.uploadProvider ? undefined : UPLOAD_PROVIDER_NAMES[of.uploadProvider];
+    return uploader ? `${aKindName(of)} uploader` : aKindName(of);
+  }
+  return `${aKindName(of)} destination`;
 }
 
 /** Every destination has `kind`: older apps leave it out, and they only had S3. */
@@ -138,12 +258,64 @@ export type Upload = {
    * which means true (see `isDeletable`).
    */
   deletable?: boolean;
+  /** When a new file was last written over it (Replace File). */
+  replacedAt?: string | null;
+  /** The Library (Mac 0.28.0 / desktop 0.22.0): older apps leave these out. */
+  starred?: boolean;
+  note?: string | null;
+  /** Tag names. */
+  tags?: string[];
+  collections?: { id: string; name: string }[];
+  /** The search matched it only through the text in the image (never sent). */
+  textMatch?: boolean;
+  /** History sync: the device that made it, absent for this computer's own. */
+  origin?: string | null;
+  /**
+   * False when its destination isn't on this computer (an upload synced
+   * from another device): Aktar can't delete or replace it here, and
+   * answers 409 if asked.
+   */
+  destinationAvailable?: boolean;
+  /** The service's ids for the upload (a custom uploader's deletion link...), when there are any. */
+  remote?: Record<string, unknown> | null;
 };
 
-/** Whether Aktar can delete an upload's file; older apps don't say, and could delete every one. */
-export function isDeletable(upload: Pick<Upload, "deletable">): boolean {
-  return upload.deletable !== false;
+/** Whether an upload's destination is on this computer; older apps don't sync history, so every one is. */
+export function isOnThisDevice(upload: Pick<Upload, "destinationAvailable">): boolean {
+  return upload.destinationAvailable !== false;
 }
+
+/** The app's message for an upload synced from a device whose destination isn't here. */
+export const NOT_ON_THIS_DEVICE_MESSAGE = "This upload's destination isn't on this device.";
+
+/**
+ * Whether Aktar can delete an upload's file here; older apps don't say,
+ * and could delete every one. Never one whose destination isn't on this
+ * computer.
+ */
+export function isDeletable(upload: Pick<Upload, "deletable" | "destinationAvailable">): boolean {
+  return upload.deletable !== false && isOnThisDevice(upload);
+}
+
+/** What `PATCH /v1/uploads/{id}` changes; anything left out stays. */
+export type UploadChanges = {
+  starred?: boolean;
+  /** Empty clears it. */
+  note?: string;
+  /** Tag names; an unknown one is created. */
+  addTags?: string[];
+  removeTags?: string[];
+  /** Collection IDs. */
+  addCollections?: string[];
+  removeCollections?: string[];
+};
+
+export type Tag = { id: string; name: string; color?: string | null; count: number };
+export type Collection = { id: string; name: string; count: number };
+
+/** Apps before the Library (Mac 0.28.0 / desktop 0.22.0) don't know the route. */
+export const NO_LIBRARY_MESSAGE =
+  "This Aktar version has no tags or stars yet. Update to Aktar for Mac 0.28.0 or Aktar for Windows and Linux 0.22.0 or later.";
 
 export type ShortLink = {
   id: string;
@@ -173,6 +345,14 @@ function withReused({ upload, reused, shortLinkError }: UploadReply): Upload {
     ...(value === undefined ? {} : { reused: value }),
     ...(error === undefined ? {} : { shortLinkError: error }),
   });
+}
+
+/** An old app's "Not found" for a Library route, as a message that says what to do. */
+function libraryError(error: unknown) {
+  if (error instanceof AktarError && error.status === 404 && /^Not found/i.test(error.message)) {
+    return new AktarError("request-failed", NO_LIBRARY_MESSAGE, 404);
+  }
+  return error;
 }
 
 /** Every upload has `shortUrl`, null when there's no short link (or the app doesn't know them). */
@@ -243,7 +423,8 @@ export type FileSource = string | { path: string; handle: FileHandle };
 const sourcePath = (source: FileSource) => (typeof source === "string" ? source : source.path);
 
 type RequestOptions = {
-  query?: Record<string, string | number | undefined>;
+  /** An array repeats the parameter. */
+  query?: Record<string, string | number | string[] | undefined>;
   file?: { source: FileSource; onProgress?: (fraction: number) => void };
   json?: unknown;
   /** Sends no token: for /v1/hello. */
@@ -304,8 +485,47 @@ export class Client {
     return (await this.request<{ destinations: Destination[] }>("GET", "destinations")).destinations.map(withKind);
   }
 
-  async uploads(query: { query?: string; destinationId?: string; limit?: number } = {}) {
-    return (await this.request<{ uploads: Upload[] }>("GET", "uploads", { query })).uploads.map(withShortUrl);
+  /**
+   * `query` takes the app's search syntax (tag:bug, in:design, is:starred,
+   * has:note, type:image, dest:r2, after:2026-11-01...; older apps match
+   * plain text only). `tag` (all of them), `collectionId` and `starred`
+   * narrow it further, on apps with the Library.
+   */
+  async uploads(
+    query: { query?: string; destinationId?: string; limit?: number; tag?: string[]; collectionId?: string; starred?: boolean } = {},
+  ) {
+    const { starred, ...rest } = query;
+    return (
+      await this.request<{ uploads: Upload[] }>("GET", "uploads", { query: { ...rest, starred: starred ? 1 : undefined } })
+    ).uploads.map(withShortUrl);
+  }
+
+  /** Stars, notes and tags an upload (Mac 0.28.0 / desktop 0.22.0); returns it. */
+  async updateUpload(id: string, changes: UploadChanges) {
+    try {
+      return withShortUrl(await this.request<Upload>("PATCH", `uploads/${encodeURIComponent(id)}`, { json: changes }));
+    } catch (error) {
+      throw libraryError(error);
+    }
+  }
+
+  /** Every tag, with how many uploads have it. */
+  async tags() {
+    try {
+      const reply = await this.request<Tag[] | { tags: Tag[] }>("GET", "tags");
+      return Array.isArray(reply) ? reply : (reply.tags ?? []);
+    } catch (error) {
+      throw libraryError(error);
+    }
+  }
+
+  async collections() {
+    try {
+      const reply = await this.request<Collection[] | { collections: Collection[] }>("GET", "collections");
+      return Array.isArray(reply) ? reply : (reply.collections ?? []);
+    } catch (error) {
+      throw libraryError(error);
+    }
   }
 
   /**
@@ -429,7 +649,8 @@ export class Client {
     if (!options.anonymous) await this.verify();
     const search = new URLSearchParams();
     for (const [key, value] of Object.entries(options.query ?? {})) {
-      if (value !== undefined) search.set(key, String(value));
+      if (Array.isArray(value)) for (const item of value) search.append(key, item);
+      else if (value !== undefined) search.set(key, String(value));
     }
     const query = search.toString();
 

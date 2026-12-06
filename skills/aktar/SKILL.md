@@ -1,6 +1,6 @@
 ---
 name: aktar
-description: Upload files to the user's own storage (an S3, Cloudflare R2 or Backblaze B2 bucket, a WebDAV or SFTP server, or a ShareX-style custom uploader) with the Aktar app and get shareable links, search past uploads, replace a file while keeping its link, or make temporary links. Use when the user asks to upload, share, host or get a link for a file, screenshot, build or log, or to put an image in Markdown.
+description: Upload files to the user's own storage (an S3, Cloudflare R2 or Backblaze B2 bucket, a WebDAV, Nextcloud, SFTP, FTP or SCP server, GitHub, Immich, pCloud, a local folder, or a custom uploader like Imgur) with the Aktar app and get shareable links, search past uploads, replace a file while keeping its link, or make temporary links. Use when the user asks to upload, share, host or get a link for a file, screenshot, build or log, or to put an image in Markdown.
 ---
 
 # Aktar
@@ -32,9 +32,11 @@ aktar upload <file> --expires 7          # delete after 1, 3, 7, 14, 30, 60, 90,
 aktar upload <file> --short              # with a short link (--no-short: without)
 aktar upload --clipboard --json          # what's on the clipboard
 aktar replace <upload-id|link|key> <file> --json   # new contents, same link
-aktar history [search] -n 10 --json      # recent uploads, newest first
+aktar history [search] -n 10 --json      # recent uploads, newest first (search syntax below)
+aktar history --tag bug --starred --json # only starred uploads tagged bug
+aktar tag <upload-id|link> <tag>...      # tag an upload (untag removes); star / unstar <upload-id|link>
 aktar short <upload-id|link> --json      # a short link for an upload, or the one it has
-aktar destinations --json                # destinations ("isDefault" is the selected one, "kind" is s3, webdav, sftp or http)
+aktar destinations --json                # destinations ("isDefault" is the selected one, "kind" and "capabilities" say what each is and can do)
 aktar qr <link|upload-id> --png qr.png   # a QR code of a link
 ```
 
@@ -48,7 +50,11 @@ Destinations with a link shortener set up in Aktar shorten links by their own ru
 
 Leave `-d` out unless the user names one: Aktar then picks the destination whose "Use for" matches the file type, or the selected one. Destination names come from `aktar destinations --json`.
 
-Each destination has a `kind`: `s3`, `webdav`, `sftp` or `http` (a custom uploader, a ShareX-style upload server). Only `s3` destinations take `--expires` and make temporary links; don't offer those for the others. A custom uploader's server names each file and returns its link: there are no keys or folders, so don't use `--folder` or `aktar replace` with it, and always give the user the upload's `url` (or `shortUrl`). Its uploads with `"deletable": false` can't be deleted from Aktar. When Aktar answers that a destination can't do something, tell the user its message instead of retrying.
+Each destination has a `kind`: `s3`, `webdav` (also Nextcloud), `sftp`, `ftp` (also FTPS), `scp`, `github`, `immich`, `pcloud`, `local` (a folder) or `http` (a custom uploader: Imgur or a ShareX-style upload server). Newer apps add `capabilities`; go by them when they're there. Only destinations with `expiryRules` take `--expires` and only those with `temporaryLinks` make temporary links (in practice `s3`); don't offer those for the others. Without `keys` (custom uploaders, Immich) the server names each file and returns its link: there are no keys or folders, so don't use `--folder` or `aktar replace` with it. Always give the user the upload's `url` (or `shortUrl`), never a link built from `publicBaseURL` and a key. Uploads with `"deletable": false` can't be deleted from Aktar, and one with `"destinationAvailable": false` came from another device (`origin`) and can't be replaced or deleted here. When Aktar answers that a destination can't do something, tell the user its message instead of retrying.
+
+## Searching history
+
+`aktar history` takes Aktar's search syntax (newer apps): words match names, notes, tags and text in images, and `tag:bug`, `-tag:bug`, `in:"Q4 launch"` (a collection), `is:starred`, `has:note`, `has:tag`, `has:text`, `type:image` (`video`, `audio`, `pdf`, `text`, `archive`, `other`), `dest:r2`, `after:2026-11-01`, `before:2026-12-01` filter. Each upload in the JSON has `tags`, `starred` and `note`. Only tag or star an upload when the user asks.
 
 ## Replacing instead of re-uploading
 

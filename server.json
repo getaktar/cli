@@ -2,18 +2,18 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.getaktar/aktar",
   "title": "Aktar",
-  "description": "Upload files to your own S3, R2, B2, WebDAV, SFTP or custom uploader via the Aktar app, get links.",
+  "description": "Upload files to your own S3, R2, WebDAV, SFTP, FTP, GitHub and more via the Aktar app, get links.",
   "websiteUrl": "https://getaktar.com/cli/",
   "repository": {
     "url": "https://github.com/getaktar/cli",
     "source": "github"
   },
-  "version": "0.9.0",
+  "version": "0.10.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@getaktar/cli",
-      "version": "0.9.0",
+      "version": "0.10.0",
       "transport": {
         "type": "stdio"
       },
