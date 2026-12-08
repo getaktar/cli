@@ -11,6 +11,7 @@ import {
   aDestinationKind,
   isOnThisDevice,
   supports,
+  tokenId,
   type Destination,
   type OutputFormat,
   type Upload,
@@ -50,6 +51,7 @@ Usage:
   aktar login [--token <token>]      Save the token from Aktar's Settings > Integrations
   aktar logout                       Forget the saved token
   aktar status                       Check the connection to Aktar
+  aktar tokens                       List Aktar's API tokens and show which one this CLI uses
   aktar destinations                 List destinations and their kind of storage (s3, webdav, sftp, ftp, scp,
                                      github, immich, pcloud, local, http)
   aktar history [search]             List recent uploads; search takes Aktar's syntax (tag:bug is:starred
@@ -168,6 +170,9 @@ export async function run(argv: string[], io: IO): Promise<number> {
         return EXIT.ok;
       case "status":
         return await status(options, io, out);
+      case "tokens":
+        if (args.length > 0) throw new UsageError("aktar tokens takes no arguments.");
+        return await tokens(options, io, out);
       case "destinations":
         return await destinations(options, io, out);
       case "history":
@@ -609,6 +614,25 @@ async function status(options: Options, io: IO, out: (t: string) => void) {
   out(`${plain(info.app)} ${plain(info.version)} (build ${plain(info.build)}) on port ${aktar.connection.port}`);
   out(`Destination: ${selected ? plain(`${selected.name} (${[selected.providerName, selected.bucket].filter(Boolean).join(", ")})`) : "none"}`);
   out(`Config: ${configPath(io.env)}`);
+  return EXIT.ok;
+}
+
+/** `aktar tokens`: the app's tokens (no secrets), with a * on the one this CLI uses. */
+async function tokens(options: Options, io: IO, out: (t: string) => void) {
+  const aktar = await client(options, io);
+  const all = await aktar.tokens();
+  const mine = tokenId(aktar.connection.token);
+  if (options.json) {
+    out(JSON.stringify(all.map((token) => ({ ...token, current: token.id === mine })), null, 2));
+    return EXIT.ok;
+  }
+  if (all.length === 0) out("No tokens.");
+  for (const token of all) {
+    const access = token.access === "read" ? "read only" : token.access === "full" ? "full access" : token.access;
+    const used = token.lastUsedAt ? `last used ${token.lastUsedAt.slice(0, 10)}` : "never used";
+    const name = token.isDefault ? `${token.name} (default)` : token.name;
+    out(plain(`${token.id === mine ? "*" : " "} ${name}  ${access}  ${used}  ${token.id.slice(0, 8)}`));
+  }
   return EXIT.ok;
 }
 

@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { stat, type FileHandle } from "node:fs/promises";
 import http from "node:http";
@@ -22,6 +22,15 @@ export function unverifiedMessage(port: number) {
 }
 
 export type Connection = { port: number; token: string };
+
+/**
+ * The id Aktar knows a token by: the first 16 lowercase hex characters of
+ * SHA-256 over the token's UTF-8 bytes. Sent as `client=` in /v1/hello so an
+ * app with several tokens proves itself with this one; older apps ignore it.
+ */
+export function tokenId(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex").slice(0, 16);
+}
 
 export type OutputFormat = "url" | "markdown" | "html" | "custom";
 
@@ -347,6 +356,19 @@ function withReused({ upload, reused, shortLinkError }: UploadReply): Upload {
   });
 }
 
+/** A token of the app's local API, as `GET /v1/tokens` lists it (never with its secret). */
+export type ApiToken = {
+  id: string;
+  name: string;
+  access: "full" | "read" | (string & {});
+  createdAt: string | null;
+  lastUsedAt: string | null;
+  isDefault: boolean;
+};
+
+export const NO_TOKENS_MESSAGE =
+  "This version of Aktar has one token only and can't list tokens. Update Aktar to give each client a token of its own.";
+
 /** An old app's "Not found" for a Library route, as a message that says what to do. */
 function libraryError(error: unknown) {
   if (error instanceof AktarError && error.status === 404 && /^Not found/i.test(error.message)) {
@@ -463,7 +485,7 @@ export class Client {
     const nonce = randomBytes(32).toString("base64url");
     let reply: { app?: unknown; proof?: unknown };
     try {
-      reply = await this.request("GET", "hello", { query: { nonce }, anonymous: true });
+      reply = await this.request("GET", "hello", { query: { nonce, client: tokenId(this.connection.token) }, anonymous: true });
     } catch (error) {
       if (error instanceof AktarError && error.kind !== "not-running" && error.status !== undefined) {
         throw new AktarError("unverified", OUTDATED_APP_MESSAGE, error.status);
@@ -632,6 +654,22 @@ export class Client {
   /** An upload's short link, with clicks when the provider counts them, or null when it has none. */
   async shortLink(id: string) {
     return (await this.request<{ shortLink: ShortLink | null }>("GET", `uploads/${encodeURIComponent(id)}/short-link`)).shortLink ?? null;
+  }
+
+  /**
+   * The app's tokens (Mac and desktop apps with named tokens; full-access
+   * tokens only). Older apps answer 404, which becomes NO_TOKENS_MESSAGE.
+   */
+  async tokens() {
+    try {
+      const reply = await this.request<ApiToken[] | { tokens: ApiToken[] }>("GET", "tokens");
+      return Array.isArray(reply) ? reply : (reply.tokens ?? []);
+    } catch (error) {
+      if (error instanceof AktarError && error.status === 404 && /^Not found/i.test(error.message)) {
+        throw new AktarError("request-failed", NO_TOKENS_MESSAGE, 404);
+      }
+      throw error;
+    }
   }
 
   private async request<T>(method: string, route: string, options: RequestOptions = {}): Promise<T> {

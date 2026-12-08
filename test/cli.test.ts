@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, describe, test } from "node:test";
-import { aDestinationKind, aKindName, capabilitiesOf, isDeletable, supports } from "../src/api.js";
+import { aDestinationKind, aKindName, capabilitiesOf, isDeletable, supports, tokenId } from "../src/api.js";
 import { run, VERSION, type IO } from "../src/run.js";
 
 // A stand-in for Aktar's local API: the same routes, auth and error shapes.
@@ -92,6 +92,12 @@ const server = http.createServer((req, res) => {
       return send(200, { app: "Aktar", version: "0.7.0", build: "10", apiVersion: 1, defaultDestinationId: "D1", outputFormat: "url" });
     }
     if (req.method === "GET" && url.pathname === "/v1/destinations") return send(200, { destinations });
+    if (req.method === "GET" && url.pathname === "/v1/tokens") {
+      return send(200, [
+        { id: tokenId(TOKEN), name: "Default", access: "full", createdAt: null, lastUsedAt: "2026-12-08T09:00:00Z", isDefault: true },
+        { id: "0123456789abcdef", name: "Raycast", access: "read", createdAt: "2026-12-08T10:00:00Z", lastUsedAt: null, isDefault: false },
+      ]);
+    }
     if (req.method === "GET" && url.pathname === "/v1/uploads") {
       return send(200, {
         uploads: [
@@ -541,6 +547,8 @@ describe("connection", () => {
     assert.equal(wrongProof.seen[0].authorization, undefined);
     const nonce = new URL(wrongProof.seen[0].url, "http://x").searchParams.get("nonce") ?? "";
     assert.match(nonce, /^[A-Za-z0-9_-]{43}$/);
+    // The token's id, so an app with several tokens proves itself with this one.
+    assert.equal(new URL(wrongProof.seen[0].url, "http://x").searchParams.get("client"), tokenId(TOKEN));
 
     // Another token's proof isn't enough either.
     const otherToken = await againstImpostor((nonce) => ({ status: 200, body: hello(nonce, "other-token") }));
@@ -752,5 +760,42 @@ describe("destination kinds", () => {
   test("an upload not on this device can't be deleted here", () => {
     assert.equal(isDeletable({ deletable: true, destinationAvailable: false }), false);
     assert.equal(isDeletable({}), true);
+  });
+});
+
+describe("tokens", () => {
+  test("a token's id is the first 16 hex characters of its SHA-256", () => {
+    assert.equal(tokenId(TOKEN), createHash("sha256").update(TOKEN, "utf8").digest("hex").slice(0, 16));
+    assert.match(tokenId("akt_x"), /^[0-9a-f]{16}$/);
+  });
+
+  test("lists the app's tokens and marks the one in use", async () => {
+    const result = await cli(["tokens"], loggedIn());
+    assert.equal(result.code, 0);
+    const lines = result.out.trim().split("\n");
+    assert.equal(lines.length, 2);
+    assert.match(lines[0], /^\* Default \(default\)  full access  last used 2026-12-08  [0-9a-f]{8}$/);
+    assert.match(lines[1], /^  Raycast  read only  never used  01234567$/);
+
+    const json = await cli(["tokens", "--json"], loggedIn());
+    const listed = JSON.parse(json.out) as { name: string; current: boolean }[];
+    assert.deepEqual(listed.map((token) => [token.name, token.current]), [["Default", true], ["Raycast", false]]);
+  });
+
+  test("an app without tokens says it's too old", async () => {
+    const old = http.createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      const [status, body] = url.pathname === "/v1/hello" ? [200, hello(url.searchParams.get("nonce"))] : [404, { error: "Not found." }];
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(body));
+    });
+    await new Promise<void>((resolve) => old.listen(0, "127.0.0.1", resolve));
+    try {
+      const result = await cli(["tokens"], { AKTAR_TOKEN: TOKEN, AKTAR_PORT: String((old.address() as AddressInfo).port) });
+      assert.equal(result.code, 1);
+      assert.match(result.err, /can't list tokens\. Update Aktar/);
+    } finally {
+      old.close();
+    }
   });
 });

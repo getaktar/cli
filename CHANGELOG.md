@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `aktar tokens` lists Aktar's API tokens (name, access, last used, the
+  first 8 characters of the id; `--json` for all of it) and marks the one
+  the CLI uses. Apps with a single token answer that they can't list tokens
+- The check that the app is Aktar (`/v1/hello`) sends the token's id as
+  `client=`, so apps with a token per client prove themselves with the
+  CLI's own token (and so do the MCP server and the Alfred workflow, which
+  run through the CLI). Older apps ignore it
+
 ## [0.10.0] - 2026-12-07
 
 ### Added

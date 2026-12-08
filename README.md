@@ -49,6 +49,8 @@ aktar login
 
 and paste the token when asked (avoid `aktar login --token <token>`: other programs can see command lines, and it stays in your shell history). It's checked against Aktar and saved to `~/.config/aktar/cli.json` (`%APPDATA%\aktar\cli.json` on Windows), readable only by you. You can also pipe it in (`pbpaste | aktar login`) or set `AKTAR_TOKEN` (and `AKTAR_PORT` if you changed the port) instead.
 
+Newer versions of Aktar can hand out a token per client (**New Token…** in Settings > Integrations, full access or read only), so the CLI can have its own and you can revoke it without touching other integrations. Log in with that token the same way. `aktar tokens` lists the app's tokens (names, access, last used, never the tokens themselves) and marks the one the CLI uses; it needs a full-access token, and an older Aktar with a single token answers that it can't list tokens.
+
 ## Usage
 
 ```bash
@@ -65,6 +67,7 @@ aktar upload photo.jpg --json               # full details as JSON
 
 aktar status                                # which Aktar and destination you're connected to
 aktar destinations                          # list destinations and their kind (* marks the selected one)
+aktar tokens                                # list Aktar's API tokens (* marks the one aktar uses)
 aktar history invoice -n 5                  # search recent uploads
 aktar history 'tag:bug type:image after:2026-11-01'  # Aktar's search syntax
 aktar history --tag bug --starred           # starred uploads tagged bug
@@ -231,7 +234,7 @@ mkdir -p ~/.claude/skills/aktar && aktar skill > ~/.claude/skills/aktar/SKILL.md
 
 ### Checking it's Aktar
 
-Before sending the token, `aktar` asks the app on the port to prove it has the same token (without sending it), so if Aktar isn't running and another program is listening on its port, that program gets neither the token nor your files. This needs Aktar for Mac 0.18.0 or Aktar for Windows 0.11.0 or later; with an older Aktar, `aktar` stops and asks you to update.
+Before sending the token, `aktar` asks the app on the port to prove it has the same token (without sending it), so if Aktar isn't running and another program is listening on its port, that program gets neither the token nor your files. This needs Aktar for Mac 0.18.0 or Aktar for Windows 0.11.0 or later; with an older Aktar, `aktar` stops and asks you to update. The check also names the token by its id (the first 16 hex characters of its SHA-256, `client=` on `/v1/hello`), so an Aktar with several tokens answers with the one `aktar` has; older apps ignore it and answer with their only token.
 
 ## Typora
 
