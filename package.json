@@ -1,6 +1,6 @@
 {
   "name": "@getaktar/cli",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "mcpName": "io.github.getaktar/aktar",
   "description": "Upload files to your own storage (S3, R2, B2, WebDAV, SFTP, FTP, SCP, GitHub, Immich, pCloud, a folder or a custom uploader) from the terminal or an AI agent (MCP) through the Aktar app, and get the link.",
   "keywords": [
