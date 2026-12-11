@@ -145,6 +145,37 @@ const server = http.createServer((req, res) => {
       }
       case "POST /v1/watched-folders/resume":
         return send(200, { paused: false, pausedUntil: null, folders: [] });
+      case "POST /v1/captures": {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        if (body.upload) return send(201, { upload: upload("Screenshot.png") });
+        res.writeHead(200, { "Content-Type": "image/png" });
+        return res.end(PNG);
+      }
+      case "POST /v1/recordings":
+        return send(201, { recording: { state: "starting", elapsedSeconds: 0, maxSeconds: 60, requestedBy: "Claude" } });
+      case "POST /v1/recordings/current/stop":
+        return send(201, { upload: upload("Screen Recording.mp4") });
+      case "GET /v1/recordings/current":
+        return send(200, { recording: null });
+      case "POST /v1/text-recognition":
+        return send(200, { text: "hello", lines: [{ text: "hello", box: [0.1, 0.1, 0.2, 0.05] }] });
+      case "POST /v1/galleries":
+        return send(201, { gallery: { id: "G1", url: "https://files.example.com/g.html", title: "2 files", count: 2 } });
+      case `POST /v1/uploads/${UPLOAD_ID}/share-page`:
+        return send(201, { sharePage: { url: "https://files.example.com/2026/10/notes.txt.html" } });
+      case "POST /v1/file-requests":
+        return send(201, { fileRequest: { id: "R1", url: "https://files.example.com/r.html", expiresAt: "2026-12-10T12:00:00Z", maxFiles: 10 } });
+      case "GET /v1/destinations/D1/check":
+        return send(200, {
+          destinationId: "D1",
+          destinationName: "Files",
+          checkedAt: "2026-12-10T12:00:00Z",
+          results: [{ id: "cors", level: "info", title: "CORS", detail: "No CORS rules.", fix: null, action: null }],
+        });
+      case `POST /v1/uploads/${UPLOAD_ID}/gif`:
+        return send(201, { upload: upload("Screen Recording.gif") });
+      case "GET /v1/stats":
+        return send(200, { days: Number(url.searchParams.get("days")), uploads: 2, bytes: 6, destinations: [], shortLinkClicks: 0 });
       default:
         return send(404, { error: "Not found." });
     }
@@ -251,7 +282,11 @@ describe("tools/list", () => {
     const tools = replies.get(1)!.result.tools;
     assert.deepEqual(
       tools.map((tool: { name: string }) => tool.name),
-      ["get_status", "list_destinations", "search_uploads", "upload_file", "upload_clipboard", "create_short_link", "list_bucket", "create_temporary_link", "get_thumbnail", "list_watched_folders", "pause_watching", "resume_watching"],
+      [
+        "get_status", "list_destinations", "search_uploads", "upload_file", "upload_clipboard", "create_short_link", "list_bucket", "create_temporary_link", "get_thumbnail", "list_watched_folders", "pause_watching", "resume_watching",
+        "capture_screenshot", "start_recording", "stop_recording", "get_recording", "read_text", "create_gallery", "create_share_page", "create_file_request", "get_stats",
+        "check_bucket", "convert_to_gif",
+      ],
     );
     for (const tool of tools) {
       assert.equal(tool.inputSchema.type, "object");
@@ -267,6 +302,11 @@ describe("tools/list", () => {
     assert.ok(!readOnly.includes("upload_file") && !readOnly.includes("replace_file") && !readOnly.includes("upload_clipboard"));
     assert.ok(!readOnly.includes("create_short_link"));
     assert.ok(readOnly.includes("search_uploads"));
+    // The screen is never captured by a read-only server; reading text and stats is fine.
+    assert.ok(!readOnly.includes("capture_screenshot") && !readOnly.includes("start_recording") && !readOnly.includes("create_file_request"));
+    assert.ok(readOnly.includes("read_text") && readOnly.includes("get_stats") && readOnly.includes("get_recording"));
+    // Checking a bucket only reads; making a GIF uploads.
+    assert.ok(readOnly.includes("check_bucket") && !readOnly.includes("convert_to_gif"));
     const replace = await names(["--allow-replace"]);
     assert.ok(replace.includes("replace_file") && !replace.includes("delete_upload"));
     const remove = await names(["--allow-delete"]);
@@ -290,6 +330,70 @@ describe("tools/list", () => {
     assert.equal((await mcp([], ["--read-only", "--allow-replace"])).code, 2);
     assert.equal((await mcp([], ["--max-link-minutes", "0"])).code, 2);
     assert.equal((await mcp([], ["--max-link-minutes", "20000"])).code, 2);
+  });
+});
+
+describe("screen, pages and stats (docs/screen-recording.md part 4)", () => {
+  test("capture_screenshot returns the image, or the upload with upload: true", async () => {
+    received.length = 0;
+    const image = await toolResult("capture_screenshot", { display: 2 });
+    assert.deepEqual(image.content, [{ type: "image", data: PNG.toString("base64"), mimeType: "image/png" }]);
+    assert.deepEqual(JSON.parse(received.at(-1)!.body), { display: 2 });
+    const uploaded = await toolResult("capture_screenshot", { windowTitle: "Safari", upload: true });
+    assert.equal(uploaded.structuredContent.upload.filename, "Screenshot.png");
+    assert.deepEqual(JSON.parse(received.at(-1)!.body), { windowTitle: "Safari", upload: true });
+  });
+
+  test("start_recording sends its options; stop_recording returns the upload", async () => {
+    received.length = 0;
+    const started = await toolResult("start_recording", { audio: false, maxSeconds: 30 });
+    assert.equal(started.structuredContent.recording.state, "starting");
+    assert.deepEqual(JSON.parse(received.at(-1)!.body), { audio: false, maxSeconds: 30 });
+    assert.equal((await toolResult("start_recording", { maxSeconds: 900 })).isError, true);
+    const stopped = await toolResult("stop_recording");
+    assert.equal(stopped.structuredContent.upload.filename, "Screen Recording.mp4");
+    assert.equal((await toolResult("get_recording")).structuredContent.recording, null);
+  });
+
+  test("read_text sends a file from the roots only", async () => {
+    received.length = 0;
+    const text = await toolResult("read_text", { path: path.join(dir, "shared", "notes.txt") });
+    assert.equal(text.structuredContent.text, "hello");
+    assert.equal(received.at(-1)!.body, "abc");
+    assert.equal((await toolResult("read_text", { path: path.join(dir, "shared", ".env") })).isError, true);
+  });
+
+  test("create_gallery checks the IDs; create_share_page and create_file_request pass through", async () => {
+    received.length = 0;
+    const gallery = await toolResult("create_gallery", { uploadIds: [UPLOAD_ID, PASTE_ID], title: "Demo" });
+    assert.equal(gallery.structuredContent.gallery.count, 2);
+    assert.deepEqual(JSON.parse(received.at(-1)!.body), { uploadIds: [UPLOAD_ID, PASTE_ID], title: "Demo" });
+    assert.equal((await toolResult("create_gallery", { uploadIds: ["nope"] })).isError, true);
+    const page = await toolResult("create_share_page", { id: UPLOAD_ID });
+    assert.match(page.structuredContent.sharePage.url, /notes\.txt\.html$/);
+    received.length = 0;
+    await toolResult("create_file_request", { destination: "Builds", hours: 48, maxFiles: 5, maxMegabytes: 100 });
+    assert.deepEqual(JSON.parse(received.at(-1)!.body), { destinationId: "D2", expiresIn: 172800, maxFiles: 5, maxBytes: 100000000 });
+    assert.equal((await toolResult("create_file_request", { hours: 500 })).isError, true);
+  });
+
+  test("check_bucket checks the selected S3 destination and refuses others", async () => {
+    const checked = await toolResult("check_bucket", {});
+    assert.equal(checked.structuredContent.results[0].id, "cors");
+    received.length = 0;
+    const server = await toolResult("check_bucket", { destination: "Server" });
+    assert.equal(server.isError, true);
+    assert.match(server.content[0].text, /S3-compatible/);
+    assert.ok(!received.some((request) => request.url.includes("/check")));
+  });
+
+  test("convert_to_gif returns the new upload", async () => {
+    assert.equal((await toolResult("convert_to_gif", { id: UPLOAD_ID })).structuredContent.upload.filename, "Screen Recording.gif");
+    assert.equal((await toolResult("convert_to_gif", { id: "nope" })).isError, true);
+  });
+
+  test("get_stats asks for the days", async () => {
+    assert.equal((await toolResult("get_stats", { days: 7 })).structuredContent.days, 7);
   });
 });
 

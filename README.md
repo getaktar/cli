@@ -76,6 +76,14 @@ aktar star 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1     # star an upload (unstar rem
 aktar replace 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1 v2.png  # new file, same link
 aktar replace docs/guide.pdf guide.pdf -d Docs  # replace a key in a destination's bucket
 aktar qr https://example.com                # a QR code of any link or text
+aktar capture --upload                      # screenshot the main display and print its link
+aktar record start --max-seconds 120        # record the screen; aktar record stop uploads it
+aktar ocr screenshot.png                    # the text in an image
+aktar gallery <id> <id>                     # one gallery page of uploads from history
+aktar request --title "Logos" --hours 48    # a link others upload files to
+aktar stats --days 7                        # uploads and bytes per destination
+aktar check Screenshots                     # check an S3 bucket's settings (exit 1 on a problem)
+aktar gif <upload-id>                       # make a video upload into a GIF and upload it
 aktar qr 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1  # a QR code of an upload in history
 aktar short 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1  # a short link for an upload in history
 ```
@@ -204,13 +212,25 @@ Without a global install, use `"command": "npx", "args": ["-y", "@getaktar/cli",
 | `pause_watching` | Pause watched folders, for a number of minutes or until resumed (Mac 0.11.0 / Windows 0.4.0) |
 | `resume_watching` | Resume watched folders |
 | `get_status` | Check the connection |
+| `capture_screenshot` | A screenshot of a display or a window (by title), as an image or uploaded with its link. Aktar shows a notification every time (Mac 0.30.0 / desktop 0.24.0, as are the tools below) |
+| `start_recording` | Start recording the screen as an MP4; it stops by itself after `maxSeconds` (default 60, at most 600). Aktar shows its recording indicator |
+| `stop_recording` | Stop the recording, upload it and return its link |
+| `get_recording` | Whether Aktar is recording, and for how long |
+| `read_text` | The text in an image file inside `--root`, recognized on this computer, with each line's position |
+| `create_gallery` | One gallery page of uploads already made |
+| `create_share_page` | An upload's share page (made when it has none and its destination allows pages) |
+| `create_file_request` | A link others upload files to, until it expires (at most 7 days) or is full |
+| `get_stats` | Uploads and bytes in the last days, per destination |
+| `check_bucket` | Check an S3 destination's bucket settings (read-only) |
+| `convert_to_gif` | Make a video upload into a GIF and upload it |
 | `delete_upload` | Delete an upload from its storage (only with `--allow-delete`). Only uploads with `deletable` in `search_uploads` (not a custom uploader's without a deletion link, or one whose destination isn't on this device) |
 
 Uploading publishes a file, so keep an eye on what your agent sends. Your agent asks before calling a tool unless you allow it, and the server limits what it can reach:
 
 - `--root <folder>`: only upload files from this folder (repeat for more). Paths are resolved, symlinks included, before they're checked. Without `--root`, files come only from the folder the server runs in (agents usually start it in your project). If that's your home folder or the top of the disk, as some apps do, local files aren't uploaded at all until you add `--root`. `--root ~` or `--root /` allow more, if you really want that.
 - Secrets are never uploaded, wherever they are: SSH and private keys (`id_rsa`, `id_ed25519`, `*.pem`, `*.p12`, `*.pfx`...), `.env` files, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.git-credentials`, Aktar's own config, the Keychain, browser profiles and password databases (`*.kdbx`). Files with several hard links aren't uploaded either. To share one of these, upload it yourself with `aktar upload`.
-- `--read-only`: only the tools that change nothing (search, list, temporary links, thumbnails).
+- `--read-only`: only the tools that change nothing (search, list, temporary links, thumbnails, reading text, stats). Screenshots and recordings are left out.
+- The screen tools capture whatever is on the screen. Their descriptions say so, so your agent asks first; Aktar notifies you of every screenshot and shows its indicator while recording, and it only answers full-access tokens for them.
 - `--allow-replace`: also offer `replace_file`, which overwrites files in a bucket. It's left out by default because the old contents are gone, like a delete.
 - `--allow-delete`: also offer `delete_upload` (and `replace_file`).
 - `--max-link-minutes <n>`: let `create_temporary_link` make links that work for up to `n` minutes (default 60, at most 10080, 7 days).

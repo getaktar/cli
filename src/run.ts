@@ -8,6 +8,7 @@ import {
   Client,
   DEFAULT_PORT,
   NOT_ON_THIS_DEVICE_MESSAGE,
+  NOT_S3_MESSAGE,
   aDestinationKind,
   isOnThisDevice,
   supports,
@@ -58,6 +59,19 @@ Usage:
                                      in:design type:image dest:r2 after:2026-11-01 ...)
   aktar tag <upload> <tag>...        Tag an upload from history (its ID or link); untag removes tags
   aktar star <upload>                Star an upload from history; unstar removes the star
+  aktar capture [options]            Take a screenshot (Aktar shows a notification); saves a PNG, or uploads
+                                     it with --upload and prints the link
+  aktar record start [options]       Start recording the screen (stops by itself after --max-seconds)
+  aktar record stop                  Stop the recording, upload it and print its link
+  aktar record status                Show whether Aktar is recording
+  aktar ocr <image>                  Print the text in an image, recognized on this computer
+  aktar gallery <upload>...          Put uploads from history (IDs or links) on one gallery page
+  aktar page <upload>                Print an upload's share page link, making the page if it has none
+  aktar request [options]            Make a link others can upload files to
+  aktar stats [--days <n>]           Uploads and bytes in the last days (default 30), per destination
+  aktar check [destination]          Check an S3 bucket's settings (public access, CORS, lifecycle rules,
+                                     versioning...) without changing anything; default: the selected one
+  aktar gif <upload>                 Make a video upload from history (its ID or link) into a GIF and upload it
   aktar mcp [options]                Run an MCP server on stdio, for AI agents (Claude, Cursor, VS Code...)
   aktar skill                        Print the agent skill (SKILL.md) that teaches agents to use aktar
 
@@ -72,6 +86,21 @@ Upload options:
       --no-short               Don't make a short link this time
       --qr                     Also print a QR code of each link
       --clipboard              Upload what's on the clipboard instead of files
+
+Capture and record options:
+      --display <n>            Display to capture or record (1 = the main one, the default)
+      --window <title>         The first window whose title contains this text, instead of a display
+      --upload                 Upload the screenshot and print its link (capture)
+  -o, --output <file>          Where to save the screenshot (capture; default: Screenshot <time>.png here)
+      --audio / --no-audio     Record the computer's sound, or none (default: Aktar's settings)
+      --max-seconds <n>        Stop recording by itself after this many seconds (default 60, at most 600)
+
+Request options:
+      --title <text>           What the page asks for
+      --note <text>            A note on the page
+      --hours <n>              How long it takes files (default 24, at most 168)
+      --max-files <n>          How many files it takes (default 10, at most 20)
+      --max-mb <n>             The largest file it takes, in MB (default 2000, at most 5000)
 
 QR options:
       --png <file>             Save the QR code as a PNG instead of printing it
@@ -131,6 +160,19 @@ export async function run(argv: string[], io: IO): Promise<number> {
         "allow-replace": { type: "boolean" },
         "max-link-minutes": { type: "string" },
         log: { type: "string" },
+        display: { type: "string" },
+        window: { type: "string" },
+        upload: { type: "boolean" },
+        output: { type: "string", short: "o" },
+        audio: { type: "boolean" },
+        "no-audio": { type: "boolean" },
+        "max-seconds": { type: "string" },
+        title: { type: "string" },
+        note: { type: "string" },
+        hours: { type: "string" },
+        "max-files": { type: "string" },
+        "max-mb": { type: "string" },
+        days: { type: "string" },
         help: { type: "boolean", short: "h" },
         version: { type: "boolean", short: "v" },
       },
@@ -183,6 +225,28 @@ export async function run(argv: string[], io: IO): Promise<number> {
       case "star":
       case "unstar":
         return await star(command, args, options, io, out);
+      case "capture":
+        if (args.length > 0) throw new UsageError("aktar capture takes no arguments; use --display or --window.");
+        return await capture(options, io, out, err);
+      case "record":
+        return await record(args, options, io, out, err);
+      case "ocr":
+        return await ocr(args, options, io, out);
+      case "gallery":
+        return await gallery(args, options, io, out);
+      case "page":
+        return await page(args, options, io, out);
+      case "request":
+        if (args.length > 0) throw new UsageError("aktar request takes no arguments; see its options in aktar --help.");
+        return await request(options, io, out);
+      case "check":
+        if (args.length > 1) throw new UsageError("aktar check takes one destination (name or ID).");
+        return await check(args[0], options, io, out);
+      case "gif":
+        return await gif(args, options, io, out, err);
+      case "stats":
+        if (args.length > 0) throw new UsageError("aktar stats takes no arguments.");
+        return await stats(options, io, out);
       case "mcp":
         return await mcp(args, options, io);
       case "skill":
@@ -231,6 +295,19 @@ type Options = {
   "allow-replace"?: boolean;
   "max-link-minutes"?: string;
   log?: string;
+  display?: string;
+  window?: string;
+  upload?: boolean;
+  output?: string;
+  audio?: boolean;
+  "no-audio"?: boolean;
+  "max-seconds"?: string;
+  title?: string;
+  note?: string;
+  hours?: string;
+  "max-files"?: string;
+  "max-mb"?: string;
+  days?: string;
 };
 
 class NotConnectedError extends AktarError {}
@@ -722,4 +799,186 @@ async function star(command: string, args: string[], options: Options, io: IO, o
   if (options.json) out(JSON.stringify(updated, null, 2));
   else out(plain(`${updated.filename}: ${updated.starred ? "starred" : "not starred"}`));
   return EXIT.ok;
+}
+
+// MARK: - capture, record, ocr, gallery, page, request, stats
+
+/** A whole number from a flag, or a usage error naming it. */
+function integerFlag(value: string | undefined, flag: string, min: number, max: number): number | undefined {
+  if (value === undefined) return undefined;
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < min || number > max) throw new UsageError(`${flag} must be a whole number from ${min} to ${max}.`);
+  return number;
+}
+
+function captureTarget(options: Options) {
+  if (options.display !== undefined && options.window !== undefined) throw new UsageError("Pass --display or --window, not both.");
+  return { display: integerFlag(options.display, "--display", 1, 16), windowTitle: options.window };
+}
+
+/** "Screenshot 2026-12-09 at 14.05.33.png", like the app's own names. */
+export function screenshotName(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `Screenshot ${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} at ${pad(date.getHours())}.${pad(date.getMinutes())}.${pad(date.getSeconds())}.png`;
+}
+
+async function capture(options: Options, io: IO, out: (t: string) => void, err: (t: string) => void) {
+  const target = captureTarget(options);
+  if (options.upload && options.output) throw new UsageError("--upload and --output can't be combined.");
+  const aktar = await client(options, io);
+  if (options.upload) {
+    const uploaded = await aktar.capture({ ...target, upload: true });
+    if (options.json) out(JSON.stringify(uploaded, null, 2));
+    else show(uploaded, "screenshot", "url", options, io, out, err);
+    return EXIT.ok;
+  }
+  const png = await aktar.capture(target);
+  const file = path.resolve(options.output ?? screenshotName());
+  await writeFile(file, png, { flag: "wx" }).catch((error: NodeJS.ErrnoException) => {
+    throw new AktarError("request-failed", error.code === "EEXIST" ? `${file} already exists.` : error.message);
+  });
+  if (options.json) out(JSON.stringify({ file }, null, 2));
+  else out(file);
+  return EXIT.ok;
+}
+
+async function record(args: string[], options: Options, io: IO, out: (t: string) => void, err: (t: string) => void) {
+  const [action, ...rest] = args;
+  if (rest.length > 0 || !["start", "stop", "status"].includes(action ?? "")) throw new UsageError("Use aktar record start, stop or status.");
+  const aktar = await client(options, io);
+  if (action === "start") {
+    if (options.audio && options["no-audio"]) throw new UsageError("Pass --audio or --no-audio, not both.");
+    const recording = await aktar.startRecording({
+      ...captureTarget(options),
+      audio: options.audio ? true : options["no-audio"] ? false : undefined,
+      maxSeconds: integerFlag(options["max-seconds"], "--max-seconds", 1, 600),
+    });
+    if (options.json) out(JSON.stringify(recording, null, 2));
+    else out(`Recording; it stops by itself after ${recording.maxSeconds ?? 60} seconds. Run aktar record stop to upload it.`);
+    return EXIT.ok;
+  }
+  if (action === "stop") {
+    if (!options.json && io.stderr.isTTY) err("aktar: stopping and uploading the recording...");
+    const uploaded = await aktar.stopRecording();
+    if (options.json) out(JSON.stringify(uploaded, null, 2));
+    else show(uploaded, "recording", "url", options, io, out, err);
+    return EXIT.ok;
+  }
+  const recording = await aktar.recording();
+  if (options.json) out(JSON.stringify(recording, null, 2));
+  else out(recording ? `${recording.state}, ${Math.round(recording.elapsedSeconds)} s` : "Not recording.");
+  return EXIT.ok;
+}
+
+async function ocr(args: string[], options: Options, io: IO, out: (t: string) => void) {
+  if (args.length !== 1) throw new UsageError("aktar ocr takes one image file.");
+  const file = path.resolve(args[0]);
+  await access(file).catch(() => {
+    throw new UsageError(`No such file: ${args[0]}`);
+  });
+  const result = await (await client(options, io)).recognizeText(file);
+  out(options.json ? JSON.stringify(result, null, 2) : plain(result.text, { lines: true }));
+  return EXIT.ok;
+}
+
+async function gallery(args: string[], options: Options, io: IO, out: (t: string) => void) {
+  if (args.length === 0) throw new UsageError("aktar gallery takes uploads from history: their IDs or links.");
+  const aktar = await client(options, io);
+  const ids: string[] = [];
+  for (const target of args) {
+    const found = await findUpload(aktar, target);
+    if (!found) throw new UsageError(`No upload in history matches ${target}.`);
+    ids.push(found.id);
+  }
+  const made = await aktar.createGallery(ids, options.title);
+  out(options.json ? JSON.stringify(made, null, 2) : plain(made.url));
+  return EXIT.ok;
+}
+
+async function page(args: string[], options: Options, io: IO, out: (t: string) => void) {
+  if (args.length !== 1) throw new UsageError("aktar page takes one upload from history: its ID or link.");
+  const aktar = await client(options, io);
+  const found = await findUpload(aktar, args[0]);
+  if (!found) throw new UsageError(`No upload in history matches ${args[0]}.`);
+  const made = await aktar.createSharePage(found.id);
+  out(options.json ? JSON.stringify(made, null, 2) : plain(made.url));
+  return EXIT.ok;
+}
+
+async function request(options: Options, io: IO, out: (t: string) => void) {
+  const aktar = await client(options, io);
+  const destination = options.destination ? await findDestination(aktar, options.destination) : undefined;
+  const hours = integerFlag(options.hours, "--hours", 1, 168);
+  const megabytes = integerFlag(options["max-mb"], "--max-mb", 1, 5000);
+  const made = await aktar.createFileRequest({
+    destinationId: destination?.id,
+    title: options.title,
+    note: options.note,
+    expiresIn: hours === undefined ? undefined : hours * 3600,
+    maxFiles: integerFlag(options["max-files"], "--max-files", 1, 20),
+    maxBytes: megabytes === undefined ? undefined : megabytes * 1_000_000,
+  });
+  out(options.json ? JSON.stringify(made, null, 2) : plain(made.url));
+  return EXIT.ok;
+}
+
+async function stats(options: Options, io: IO, out: (t: string) => void) {
+  const days = integerFlag(options.days, "--days", 1, 3650) ?? 30;
+  const result = await (await client(options, io)).stats(days);
+  if (options.json) {
+    out(JSON.stringify(result, null, 2));
+    return EXIT.ok;
+  }
+  const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round(bytes / 1e3)} KB`);
+  out(`Last ${count(result.days, "day")}: ${count(result.uploads, "upload")}, ${size(result.bytes)}, ${count(result.shortLinkClicks, "short link click")}`);
+  for (const destination of result.destinations) {
+    out(`  ${plain(destination.name ?? destination.id)}: ${count(destination.uploads, "upload")}, ${size(destination.bytes)}`);
+  }
+  return EXIT.ok;
+}
+
+const LEVEL_LABELS: Record<string, string> = { ok: "OK", info: "Info", warning: "Warning", problem: "Problem", unknown: "Unknown" };
+
+async function check(wanted: string | undefined, options: Options, io: IO, out: (t: string) => void) {
+  const aktar = await client(options, io);
+  const destination = wanted
+    ? await findDestination(aktar, wanted)
+    : await (async () => {
+        const [{ defaultDestinationId }, all] = await Promise.all([aktar.status(), aktar.destinations()]);
+        const selected = all.find((candidate) => candidate.id === defaultDestinationId);
+        if (!selected) throw new UsageError("No destination is selected in Aktar; name one: aktar check <destination>.");
+        return selected;
+      })();
+  if (destination.kind !== "s3") throw new AktarError("request-failed", NOT_S3_MESSAGE, 400);
+  const result = await aktar.checkBucket(destination.id);
+  // Problems make the exit code 1, for scripts.
+  const code = result.results.some((item) => item.level === "problem") ? EXIT.failed : EXIT.ok;
+  if (options.json) {
+    out(JSON.stringify(result, null, 2));
+    return code;
+  }
+  out(`${plain(result.destinationName)}: ${result.results.length} checks`);
+  for (const item of result.results) {
+    out(`  ${LEVEL_LABELS[item.level] ?? plain(item.level)}: ${plain(item.title)}`);
+    if (item.detail) out(`    ${plain(item.detail)}`);
+    if (item.fix) out(`    Fix: ${plain(item.fix)}`);
+  }
+  return code;
+}
+
+async function gif(args: string[], options: Options, io: IO, out: (t: string) => void, err: (t: string) => void) {
+  if (args.length !== 1) throw new UsageError("aktar gif takes one video upload from history: its ID or link.");
+  const aktar = await client(options, io);
+  const found = await findUpload(aktar, args[0]);
+  if (!found) throw new UsageError(`No upload in history matches ${args[0]}.`);
+  if (!options.json && io.stderr.isTTY) err("aktar: making the GIF and uploading it...");
+  const uploaded = await aktar.convertToGif(found.id);
+  if (options.json) out(JSON.stringify(uploaded, null, 2));
+  else show(uploaded, "GIF", "url", options, io, out, err);
+  return EXIT.ok;
+}
+
+/** "1 upload", "2 uploads". */
+function count(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }

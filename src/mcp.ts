@@ -7,6 +7,7 @@ import {
   AktarError,
   Client,
   NOT_ON_THIS_DEVICE_MESSAGE,
+  NOT_S3_MESSAGE,
   aDestinationKind,
   isDeletable,
   isOnThisDevice,
@@ -435,6 +436,206 @@ const TOOLS: Tool[] = [
       if (match && !isOnThisDevice(match)) throw new ToolError(NOT_ON_THIS_DEVICE_MESSAGE);
       if (match && !isDeletable(match)) throw new ToolError("This upload has no deletion link, so it can't be deleted from Aktar.");
       return json(await aktar.deleteUpload(id));
+    },
+  },
+  {
+    name: "capture_screenshot",
+    title: "Take a screenshot",
+    description:
+      "Capture the user's screen (a whole display, or one window by its title) through Aktar and return the image, or upload it and return its link. This captures whatever is on the screen, which can include private information: ask the user first. Aktar shows a notification every time.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        display: { type: "integer", minimum: 1, description: "Display number, 1 being the main display. Leave out for the main one." },
+        windowTitle: { type: "string", description: "Capture the first window whose title contains this text instead of a display." },
+        upload: { type: "boolean", description: "true uploads the screenshot and returns its link (anyone with the link can open it); false or left out returns the image only." },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    run: async (args, context) => {
+      const target = { display: optionalInteger(args, "display", 1, 16), windowTitle: optionalString(args, "windowTitle") };
+      const aktar = await context.client();
+      if (optionalBoolean(args, "upload")) return json({ upload: await aktar.capture({ ...target, upload: true }) });
+      const png = await aktar.capture(target);
+      return { content: [{ type: "image", data: png.toString("base64"), mimeType: "image/png" }] };
+    },
+  },
+  {
+    name: "start_recording",
+    title: "Start a screen recording",
+    description:
+      "Start recording the user's screen (a display, or one window by its title) as an MP4 through Aktar. This records whatever is on the screen and, with audio, what the computer plays: ask the user first. Aktar shows a recording indicator and a notification, and the recording stops by itself after maxSeconds. Stop it with stop_recording to get its link.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        display: { type: "integer", minimum: 1, description: "Display number, 1 being the main display. Leave out for the main one." },
+        windowTitle: { type: "string", description: "Record the first window whose title contains this text instead of a display." },
+        audio: { type: "boolean", description: "true records the computer's sound (and the microphone if one is set in Aktar), false records none. Left out, Aktar's settings decide." },
+        maxSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Stop by itself after this many seconds (default 60, at most 600)." },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    run: async (args, context) =>
+      json({
+        recording: await (await context.client()).startRecording({
+          display: optionalInteger(args, "display", 1, 16),
+          windowTitle: optionalString(args, "windowTitle"),
+          audio: optionalBoolean(args, "audio"),
+          maxSeconds: optionalInteger(args, "maxSeconds", 1, 600),
+        }),
+      }),
+  },
+  {
+    name: "stop_recording",
+    title: "Stop the screen recording",
+    description: "Stop the recording started with start_recording (or in Aktar), upload it, and return its link. Anyone with the link can watch it.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    run: async (_args, context) => json({ upload: await (await context.client()).stopRecording() }),
+  },
+  {
+    name: "get_recording",
+    title: "Screen recording status",
+    description: "Whether Aktar is recording the screen, and for how long; null when it isn't.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (_args, context) => json({ recording: await (await context.client()).recording() }),
+  },
+  {
+    name: "read_text",
+    title: "Read the text in an image",
+    description: "Recognize the text in a local image file (a screenshot, a photo of a document) on this computer, with each line's position. Nothing is uploaded.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Path of the image, inside the folders this server may read from (--root, or its working directory)." },
+      },
+      required: ["path"],
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (args, context) => {
+      const file = await readableFile(requiredString(args, "path"), context.options, context.env);
+      try {
+        return json(await (await context.client()).recognizeText(file));
+      } finally {
+        await file.handle.close();
+      }
+    },
+  },
+  {
+    name: "create_gallery",
+    title: "Make a gallery page",
+    description: "Put uploads already made (IDs from search_uploads or upload_file) on one gallery page and return its link. Anyone with the link sees every file on it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        uploadIds: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 100, description: "The uploads' IDs, in the order they appear." },
+        title: { type: "string", description: "The page's title. Left out, Aktar names it." },
+      },
+      required: ["uploadIds"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    run: async (args, context) => {
+      const ids = args.uploadIds;
+      if (!Array.isArray(ids) || ids.length === 0 || ids.length > 100 || !ids.every((id) => typeof id === "string" && UPLOAD_ID.test(id))) {
+        throw new ToolError("uploadIds must be 1 to 100 upload IDs from search_uploads.");
+      }
+      return json({ gallery: await (await context.client()).createGallery(ids as string[], optionalString(args, "title")) });
+    },
+  },
+  {
+    name: "create_share_page",
+    title: "Make a share page",
+    description: "Return the link of an upload's share page (a page with a preview and a download button), making it when the upload has none and its destination can hold pages.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string", description: "The upload's ID from search_uploads." } },
+      required: ["id"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    run: async (args, context) => {
+      const id = requiredString(args, "id");
+      if (!UPLOAD_ID.test(id)) throw new ToolError("id must be an upload ID from search_uploads.");
+      return json({ sharePage: await (await context.client()).createSharePage(id) });
+    },
+  },
+  {
+    name: "create_file_request",
+    title: "Request files",
+    description: "Make a link other people can upload files to, into the user's storage, until it expires or is full. Share the link only with people the user named.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        destination: destinationProperty,
+        title: { type: "string", description: "What the page asks for." },
+        note: { type: "string", description: "A note shown on the page." },
+        hours: { type: "integer", minimum: 1, maximum: 168, description: "How long the link takes files, in hours, at most 168 (7 days). Default 24." },
+        maxFiles: { type: "integer", minimum: 1, maximum: 20, description: "How many files it takes at most (default 10)." },
+        maxMegabytes: { type: "integer", minimum: 1, maximum: 5000, description: "The largest file it takes, in MB (default 2000)." },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    run: async (args, context) => {
+      const aktar = await context.client();
+      const wanted = optionalString(args, "destination");
+      const destination = wanted ? await findDestination(aktar, wanted) : undefined;
+      const hours = optionalInteger(args, "hours", 1, 168);
+      const megabytes = optionalInteger(args, "maxMegabytes", 1, 5000);
+      return json({
+        fileRequest: await aktar.createFileRequest({
+          destinationId: destination?.id,
+          title: optionalString(args, "title"),
+          note: optionalString(args, "note"),
+          expiresIn: hours === undefined ? undefined : hours * 3600,
+          maxFiles: optionalInteger(args, "maxFiles", 1, 20),
+          maxBytes: megabytes === undefined ? undefined : megabytes * 1_000_000,
+        }),
+      });
+    },
+  },
+  {
+    name: "get_stats",
+    title: "Upload statistics",
+    description: "How many files and bytes were uploaded in the last days, per destination, and the short link clicks Aktar knows of.",
+    inputSchema: {
+      type: "object",
+      properties: { days: { type: "integer", minimum: 1, maximum: 3650, description: "How many days back (default 30)." } },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (args, context) => json(await (await context.client()).stats(optionalInteger(args, "days", 1, 3650))),
+  },
+  {
+    name: "check_bucket",
+    title: "Check a bucket",
+    description:
+      "Check an S3-compatible destination's bucket settings and say what to fix: public listing, public write, CORS, the lifecycle rules for unfinished uploads and for Delete After, versioning, r2.dev, egress costs, encryption and Object Lock. Each result has a level (ok, info, warning, problem, unknown), a title, a detail and a fix. Read-only: it changes nothing; fixes are made by the user in Aktar.",
+    inputSchema: {
+      type: "object",
+      properties: { destination: { type: "string", description: "Destination name or ID from list_destinations (an S3 one). Leave out for the selected one." } },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+    run: async (args, context) => {
+      const aktar = await context.client();
+      const destination = await destinationOrSelected(aktar, optionalString(args, "destination"));
+      if (destination.kind !== "s3") throw new ToolError(NOT_S3_MESSAGE);
+      return json(await aktar.checkBucket(destination.id));
+    },
+  },
+  {
+    name: "convert_to_gif",
+    title: "Make a GIF from a video upload",
+    description:
+      "Make a GIF from a video upload (an ID from search_uploads, such as a screen recording) and upload it as a new file; returns the new upload and its link. Anyone with the link can open it. It can take a while for a long video.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string", description: "The video upload's ID from search_uploads." } },
+      required: ["id"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    run: async (args, context) => {
+      const id = requiredString(args, "id");
+      if (!UPLOAD_ID.test(id)) throw new ToolError("id must be an upload ID from search_uploads.");
+      return json({ upload: await (await context.client()).convertToGif(id) });
     },
   },
 ];

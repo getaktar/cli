@@ -5,6 +5,28 @@ All notable changes to the Aktar CLI are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `aktar capture` (a screenshot of a display or a window, saved as a PNG
+  or uploaded with `--upload`), `aktar record start` / `stop` / `status`,
+  `aktar ocr <image>`, `aktar gallery <upload>...`, `aktar page <upload>`,
+  `aktar request` and `aktar stats`, for Aktar for Mac 0.30.0 and desktop
+  0.24.0. Older apps answer that they need updating
+- MCP tools `capture_screenshot`, `start_recording`, `stop_recording`,
+  `get_recording`, `read_text`, `create_gallery`, `create_share_page`,
+  `create_file_request` and `get_stats`. The screen tools say plainly that
+  they capture the screen, and `--read-only` leaves them out
+- `aktar check [destination]` and the read-only MCP tool `check_bucket`:
+  Check Bucket of an S3 destination (public access, CORS, lifecycle
+  rules, versioning, r2.dev, egress, encryption, Object Lock) through the
+  app's `GET /v1/destinations/{id}/check`. `aktar check` exits 1 when a
+  check finds a problem. Other kinds of storage are refused before asking
+  the app
+- `aktar gif <upload>` and the MCP tool `convert_to_gif`: a video upload
+  made into a GIF and uploaded (`POST /v1/uploads/{id}/gif`)
+
 ## [0.11.0] - 2026-12-09
 
 ### Added

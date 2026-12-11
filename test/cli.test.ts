@@ -8,7 +8,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, describe, test } from "node:test";
 import { aDestinationKind, aKindName, capabilitiesOf, isDeletable, supports, tokenId } from "../src/api.js";
-import { run, VERSION, type IO } from "../src/run.js";
+import { run, screenshotName, VERSION, type IO } from "../src/run.js";
 
 // A stand-in for Aktar's local API: the same routes, auth and error shapes.
 const TOKEN = "test-token";
@@ -148,6 +148,29 @@ const server = http.createServer((req, res) => {
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       patches.push(body);
       return send(200, { ...uploadFor("old.png"), id: OLD_ID, starred: body.starred ?? false, note: null, tags: body.addTags ?? [], collections: [] });
+    }
+    // Check Bucket and GIFs (docs/checks-and-extras.md part 3, docs/recording-tools.md part 1).
+    if (req.method === "GET" && url.pathname === "/v1/destinations/D1/check") {
+      return send(200, {
+        destinationId: "D1",
+        destinationName: "Screenshots",
+        checkedAt: "2026-12-10T12:00:00Z",
+        results: [
+          { id: "public-listing", level: "ok", title: "Public listing", detail: "Anonymous listing is refused.", fix: null, action: null },
+          { id: "lifecycle-multipart", level: "warning", title: "Unfinished uploads", detail: "No rule removes them.", fix: "Add a rule.", action: "add-abort-rule" },
+        ],
+      });
+    }
+    if (req.method === "GET" && url.pathname === "/v1/destinations/D2/check") {
+      return send(200, {
+        destinationId: "D2",
+        destinationName: "Builds",
+        checkedAt: "2026-12-10T12:00:00Z",
+        results: [{ id: "public-write", level: "problem", title: "Public write", detail: "Anyone can upload.", fix: "Remove the statement.", action: null }],
+      });
+    }
+    if (req.method === "POST" && url.pathname === `/v1/uploads/${OLD_ID}/gif`) {
+      return send(201, { upload: { ...uploadFor("old.gif"), mimeType: "image/gif" } });
     }
     if (req.method === "POST" && url.pathname === `/v1/uploads/${OLD_ID}/replace`) return send(200, { upload: { ...uploadFor("old.png"), id: OLD_ID } });
     if (req.method === "PUT" && url.pathname === "/v1/destinations/D2/objects") {
@@ -797,5 +820,71 @@ describe("tokens", () => {
     } finally {
       old.close();
     }
+  });
+});
+
+describe("capture, record, ocr and the rest (docs/screen-recording.md part 4)", () => {
+  test("a screenshot is named like the app's", () => {
+    assert.equal(screenshotName(new Date(2026, 11, 9, 14, 5, 3)), "Screenshot 2026-12-09 at 14.05.03.png");
+  });
+
+  test("bad flags are usage errors", async () => {
+    assert.equal((await cli(["capture", "--display", "1", "--window", "x"], loggedIn())).code, 2);
+    assert.equal((await cli(["capture", "--upload", "--output", "a.png"], loggedIn())).code, 2);
+    assert.equal((await cli(["record"], loggedIn())).code, 2);
+    assert.equal((await cli(["record", "start", "--max-seconds", "601"], loggedIn())).code, 2);
+    assert.equal((await cli(["record", "start", "--audio", "--no-audio"], loggedIn())).code, 2);
+    assert.equal((await cli(["request", "--hours", "200"], loggedIn())).code, 2);
+    assert.equal((await cli(["ocr"], loggedIn())).code, 2);
+  });
+
+  test("an app without the endpoints says to update", async () => {
+    const old = http.createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      const [status, body] = url.pathname === "/v1/hello" ? [200, hello(url.searchParams.get("nonce"))] : [404, { error: "Not found." }];
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(body));
+    });
+    await new Promise<void>((resolve) => old.listen(0, "127.0.0.1", resolve));
+    try {
+      const result = await cli(["stats"], { AKTAR_TOKEN: TOKEN, AKTAR_PORT: String((old.address() as AddressInfo).port) });
+      assert.equal(result.code, 1);
+      assert.match(result.err, /needs a newer Aktar/);
+    } finally {
+      old.close();
+    }
+  });
+});
+
+describe("check and gif (docs/checks-and-extras.md part 3)", () => {
+  test("check prints each result and exits 0 without problems", async () => {
+    const result = await cli(["check"], loggedIn());
+    assert.equal(result.code, 0);
+    assert.match(result.out, /Screenshots: 2 checks/);
+    assert.match(result.out, /Warning: Unfinished uploads/);
+    assert.match(result.out, /Fix: Add a rule\./);
+  });
+
+  test("a problem exits 1, and --json prints the answer", async () => {
+    const result = await cli(["check", "Builds", "--json"], loggedIn());
+    assert.equal(result.code, 1);
+    assert.equal(JSON.parse(result.out).results[0].level, "problem");
+  });
+
+  test("a destination that isn't S3 is refused before asking the app", async () => {
+    const before = received.length;
+    const result = await cli(["check", "Cloud"], loggedIn());
+    assert.equal(result.code, 1);
+    assert.match(result.err, /S3-compatible/);
+    assert.ok(!received.slice(before).some((request) => request.url.includes("/check")));
+    assert.equal((await cli(["check", "a", "b"], loggedIn())).code, 2);
+  });
+
+  test("gif converts an upload from history", async () => {
+    const result = await cli(["gif", OLD_ID], loggedIn());
+    assert.equal(result.code, 0);
+    assert.match(result.out, /old\.gif/);
+    assert.equal((await cli(["gif"], loggedIn())).code, 2);
+    assert.equal((await cli(["gif", "nothing-like-this"], loggedIn())).code, 2);
   });
 });

@@ -451,7 +451,55 @@ type RequestOptions = {
   json?: unknown;
   /** Sends no token: for /v1/hello. */
   anonymous?: boolean;
+  /** 0 waits as long as it takes (a recording's upload). */
+  timeoutMs?: number;
 };
+
+export type CaptureTarget = { display?: number; windowTitle?: string };
+
+export type Recording = { state: "starting" | "recording" | "paused" | "stopping" | "failed"; elapsedSeconds: number; maxSeconds: number | null; requestedBy: string | null };
+
+/** `box`: x, y, width, height as fractions of the image, from its top left corner. */
+export type RecognizedText = { text: string; lines: { text: string; box: [number, number, number, number] }[] };
+
+export type Gallery = { id: string; url: string; title: string; count: number };
+
+export type FileRequest = { id: string; url: string; expiresAt: string; maxFiles: number };
+
+export type Stats = {
+  days: number;
+  uploads: number;
+  bytes: number;
+  destinations: { id: string; name: string | null; uploads: number; bytes: number }[];
+  shortLinkClicks: number;
+};
+
+/** Check Bucket (docs/checks-and-extras.md, part 3): one result per check, in the app's order. */
+export type BucketCheckLevel = "ok" | "info" | "warning" | "problem" | "unknown";
+
+export type BucketCheck = {
+  destinationId: string;
+  destinationName: string;
+  checkedAt: string;
+  results: { id: string; level: BucketCheckLevel; title: string; detail: string | null; fix: string | null; action: string | null }[];
+};
+
+export const NOT_S3_MESSAGE = "Check Bucket is for S3-compatible destinations; this one has no bucket to check.";
+
+export const NEWER_APP_MESSAGE =
+  "This needs a newer Aktar (Mac 0.30.0 or desktop 0.24.0 or later). Update Aktar, then try again.";
+
+/** A 404 "Not found." from an app without the endpoint becomes NEWER_APP_MESSAGE. */
+async function newerApp<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof AktarError && error.status === 404 && /^Not found\.?$/i.test(error.message)) {
+      throw new AktarError("request-failed", NEWER_APP_MESSAGE, 404);
+    }
+    throw error;
+  }
+}
 
 /** `short=1` forces a short link, `short=0` skips it, nothing lets the destination decide. */
 function shortQuery(short: boolean | undefined) {
@@ -672,6 +720,80 @@ export class Client {
     }
   }
 
+  // Screen capture, recording, text recognition, pages, file requests and
+  // stats (Mac 0.30.0 / desktop 0.24.0, docs/screen-recording.md part 4).
+  // Older apps answer 404, which becomes a message to update Aktar.
+
+  /** A screenshot of a display (1 = the main one) or a window whose title contains `windowTitle`: the PNG, or with `upload` the upload. */
+  async capture(target: CaptureTarget & { upload: true }): Promise<Upload>;
+  async capture(target?: CaptureTarget & { upload?: false }): Promise<Buffer>;
+  async capture(target: CaptureTarget & { upload?: boolean } = {}): Promise<Upload | Buffer> {
+    return newerApp(async () => {
+      if (target.upload) return withShortUrl((await this.request<UploadReply>("POST", "captures", { json: target })).upload);
+      return (await this.send("POST", "captures", { json: target })).body;
+    });
+  }
+
+  /** Starts recording the screen; it ends by itself after `maxSeconds` (default 60, at most 600). */
+  startRecording(options: CaptureTarget & { audio?: boolean; maxSeconds?: number } = {}) {
+    return newerApp(async () => (await this.request<{ recording: Recording }>("POST", "recordings", { json: options })).recording);
+  }
+
+  /** Stops the recording and returns its upload once it's done. */
+  stopRecording() {
+    return newerApp(async () => withShortUrl((await this.request<UploadReply>("POST", "recordings/current/stop", { timeoutMs: 0 })).upload));
+  }
+
+  /** The running recording, or null. */
+  recording() {
+    return newerApp(async () => (await this.request<{ recording: Recording | null }>("GET", "recordings/current")).recording ?? null);
+  }
+
+  /** The text in an image, recognized on this computer. */
+  recognizeText(file: FileSource) {
+    return newerApp(() => this.request<RecognizedText>("POST", "text-recognition", { file: { source: file } }));
+  }
+
+  /** One gallery page of uploads already made. */
+  createGallery(uploadIds: string[], title?: string) {
+    return newerApp(async () => (await this.request<{ gallery: Gallery }>("POST", "galleries", { json: { uploadIds, title } })).gallery);
+  }
+
+  /** The upload's share page link, made when it has none and its destination allows pages. */
+  createSharePage(id: string) {
+    return newerApp(async () => (await this.request<{ sharePage: { url: string } }>("POST", `uploads/${encodeURIComponent(id)}/share-page`)).sharePage);
+  }
+
+  /** A link others upload files to (expiresIn in seconds). */
+  createFileRequest(options: { destinationId?: string; title?: string; note?: string; expiresIn?: number; maxFiles?: number; maxBytes?: number } = {}) {
+    return newerApp(async () => (await this.request<{ fileRequest: FileRequest }>("POST", "file-requests", { json: options })).fileRequest);
+  }
+
+  /** Reads the bucket's settings (public access, CORS, lifecycle rules, versioning...) without changing anything. */
+  checkBucket(destinationId: string) {
+    return newerApp(async () => {
+      try {
+        return await this.request<BucketCheck>("GET", `destinations/${encodeURIComponent(destinationId)}/check`, { timeoutMs: 60_000 });
+      } catch (error) {
+        // The desktop app answers "not-s3"; the Mac app a sentence with code "not-s3".
+        if (error instanceof AktarError && error.status === 400 && /not-s3|isn.t S3-compatible/i.test(error.message)) {
+          throw new AktarError("request-failed", NOT_S3_MESSAGE, 400);
+        }
+        throw error;
+      }
+    });
+  }
+
+  /** A video upload made into a GIF, uploaded as a new file (it can take a while). */
+  convertToGif(id: string) {
+    return newerApp(async () => withShortUrl((await this.request<UploadReply>("POST", `uploads/${encodeURIComponent(id)}/gif`, { timeoutMs: 0 })).upload));
+  }
+
+  /** Uploads and bytes in the last `days` days, per destination. */
+  stats(days = 30) {
+    return newerApp(() => this.request<Stats>("GET", "stats", { query: { days } }));
+  }
+
   private async request<T>(method: string, route: string, options: RequestOptions = {}): Promise<T> {
     const { body } = await this.send(method, route, options);
     try {
@@ -718,7 +840,7 @@ export class Client {
           headers,
           // An upload takes as long as the storage provider needs. The file
           // is streamed, never read into memory, whatever its size.
-          timeout: options.file ? 0 : REQUEST_TIMEOUT_MS,
+          timeout: options.timeoutMs ?? (options.file ? 0 : REQUEST_TIMEOUT_MS),
         },
         (res) => {
           const chunks: Buffer[] = [];
