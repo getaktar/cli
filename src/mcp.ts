@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import {
   AktarError,
   Client,
+  DEFAULT_PORT,
   NOT_ON_THIS_DEVICE_MESSAGE,
   NOT_S3_MESSAGE,
   aDestinationKind,
@@ -796,6 +797,17 @@ export async function serveMCP(io: IO, options: MCPOptions): Promise<void> {
       return new Client({ ...connection, port: options.port ?? connection.port });
     },
   };
+
+  // Someone ran it by hand in a terminal: say it's waiting. An agent reads
+  // stdio through pipes, so it never sees this.
+  if ((io.stderr as { isTTY?: boolean }).isTTY) {
+    const port = options.port ?? (await loadConnection(io.env).catch(() => null))?.port ?? DEFAULT_PORT;
+    const color = !io.env.NO_COLOR;
+    const dot = color ? "\u001b[32m●\u001b[0m" : "●";
+    const dim = (text: string) => (color ? `\u001b[2m${text}\u001b[0m` : text);
+    io.stderr.write(`${dot} MCP server ready on stdio ${dim(`· via local API 127.0.0.1:${port}`)}\n`);
+    io.stderr.write(dim(`tools: ${tools.map((tool) => tool.name).join(", ")}`) + "\n");
+  }
 
   const send = (message: object) => {
     io.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);

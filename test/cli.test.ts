@@ -8,7 +8,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, describe, test } from "node:test";
 import { aDestinationKind, aKindName, capabilitiesOf, isDeletable, supports, tokenId } from "../src/api.js";
-import { linkSeconds, run, screenshotName, VERSION, type IO } from "../src/run.js";
+import { linkSeconds, painter, progressBar, run, screenshotName, VERSION, type IO } from "../src/run.js";
 
 // A stand-in for Aktar's local API: the same routes, auth and error shapes.
 const TOKEN = "test-token";
@@ -1051,5 +1051,18 @@ describe("Aktar Edge comments (docs/aktar-edge.md E4)", () => {
     const none = await cli(["comments", BUILD_ID], loggedIn());
     assert.equal(none.code, 1);
     assert.match(none.err, /has no Aktar Edge/);
+  });
+});
+
+describe("terminal output", () => {
+  test("the progress bar fills with the fraction and stays plain without a terminal", () => {
+    const io = { env: {} } as unknown as IO;
+    const plainPaint = painter(io, new PassThrough());
+    assert.equal(progressBar(0.5, plainPaint), `${"━".repeat(10)}${"━".repeat(10)}  50%`);
+    assert.equal(progressBar(2, plainPaint), `${"━".repeat(20)} 100%`);
+    const colored = painter(io, Object.assign(new PassThrough(), { isTTY: true }));
+    assert.match(progressBar(0.25, colored), /\u001b\[34m━{5}\u001b\[0m/);
+    const noColor = painter({ env: { NO_COLOR: "1" } } as unknown as IO, Object.assign(new PassThrough(), { isTTY: true }));
+    assert.equal(noColor.accent("x"), "x");
   });
 });

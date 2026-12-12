@@ -1,4 +1,4 @@
-import { access, readFile, realpath, writeFile } from "node:fs/promises";
+import { access, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -407,6 +407,15 @@ async function upload(files: string[], options: Options, io: IO, out: (t: string
   }
 
   const showProgress = !options.json && Boolean(io.stderr.isTTY);
+  const paint = painter(io, io.stderr);
+  if (showProgress) {
+    // What's about to happen, on stderr only: stdout stays the links.
+    const target = destination ?? (await selectedDestination(aktar).catch(() => null));
+    const bytes = (await Promise.all(files.map((file) => stat(file).then((info) => info.size, () => 0)))).reduce((a, b) => a + b, 0);
+    const what = files.length === 1 ? `${plain(path.basename(files[0]))}  ${size(bytes)}` : `${files.length} files · ${size(bytes)}`;
+    const where = target?.name ? ` → ${plain(target.name)}${target.providerName ? ` (${plain(target.providerName)})` : ""}` : "";
+    io.stderr.write(`${paint.accent("↑")} ${what}${paint.dim(where)}\n`);
+  }
   const uploaded: Upload[] = [];
   let failures = 0;
   for (const file of files) {
@@ -418,7 +427,7 @@ async function upload(files: string[], options: Options, io: IO, out: (t: string
         expires,
         short,
         downloads,
-        onProgress: showProgress ? (fraction) => io.stderr.write(`\r${file}  ${Math.round(fraction * 100)}%`) : undefined,
+        onProgress: showProgress ? (fraction) => io.stderr.write(`\r${progressBar(fraction, paint)}  ${plain(path.basename(file))}`) : undefined,
       });
       if (showProgress) io.stderr.write("\r\u001b[2K");
       uploaded.push(result);
@@ -429,7 +438,8 @@ async function upload(files: string[], options: Options, io: IO, out: (t: string
       // Can't reach Aktar at all: the rest would fail the same way.
       if (error instanceof AktarError && error.kind !== "request-failed" && error.kind !== "conflict") throw error;
       failures += 1;
-      err(`aktar: ${file}: ${plain((error as Error).message)}`);
+      if (showProgress) io.stderr.write(`${paint.warn("!")} ${plain(path.basename(file))}  ${paint.dim(plain((error as Error).message))}\n`);
+      else err(`aktar: ${file}: ${plain((error as Error).message)}`);
     }
   }
   if (options.json) out(JSON.stringify(uploaded, null, 2));
@@ -459,7 +469,8 @@ async function replace(args: string[], options: Options, io: IO, out: (t: string
 
   const aktar = await client(options, io);
   const showProgress = !options.json && Boolean(io.stderr.isTTY);
-  const onProgress = showProgress ? (fraction: number) => io.stderr.write(`\r${file}  ${Math.round(fraction * 100)}%`) : undefined;
+  const paint = painter(io, io.stderr);
+  const onProgress = showProgress ? (fraction: number) => io.stderr.write(`\r${progressBar(fraction, paint)}  ${plain(path.basename(file))}`) : undefined;
   let replaced: Upload;
   try {
     if (UPLOAD_ID.test(target) || /^https?:\/\//i.test(target)) {
@@ -530,6 +541,25 @@ function show(
 }
 
 const useColor = (io: IO) => Boolean(io.stdout.isTTY) && !io.env.NO_COLOR;
+
+/** "1.2 MB". */
+const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round(bytes / 1e3)} KB`);
+
+type Paint = Record<"accent" | "ok" | "warn" | "dim", (text: string) => string>;
+
+/** ANSI colors for `stream` when it's a terminal and NO_COLOR isn't set; plain text otherwise. */
+export function painter(io: IO, stream: NodeJS.WritableStream & { isTTY?: boolean }): Paint {
+  const on = Boolean(stream.isTTY) && !io.env.NO_COLOR;
+  const wrap = (code: string) => (text: string) => (on ? `\u001b[${code}m${text}\u001b[0m` : text);
+  return { accent: wrap("34"), ok: wrap("32"), warn: wrap("33"), dim: wrap("2") };
+}
+
+/** "━━━━━━━━━━━━──────── 58%": a 20-wide bar, colored when the terminal takes it. */
+export function progressBar(fraction: number, paint: Paint): string {
+  const part = Math.min(1, Math.max(0, fraction));
+  const filled = Math.round(part * 20);
+  return `${paint.accent("━".repeat(filled))}${paint.dim("━".repeat(20 - filled))} ${String(Math.round(part * 100)).padStart(3)}%`;
+}
 
 /**
  * Text from the app (file names, keys, links, errors) without control
@@ -1095,7 +1125,6 @@ async function stats(options: Options, io: IO, out: (t: string) => void) {
     out(JSON.stringify(result, null, 2));
     return EXIT.ok;
   }
-  const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round(bytes / 1e3)} KB`);
   out(`Last ${count(result.days, "day")}: ${count(result.uploads, "upload")}, ${size(result.bytes)}, ${count(result.shortLinkClicks, "short link click")}`);
   for (const destination of result.destinations) {
     out(`  ${plain(destination.name ?? destination.id)}: ${count(destination.uploads, "upload")}, ${size(destination.bytes)}`);
