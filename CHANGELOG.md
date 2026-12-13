@@ -5,6 +5,15 @@ All notable changes to the Aktar CLI are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Aktar Edge (an optional Worker in your own Cloudflare account, set up from
+  the app): `aktar destinations` marks destinations that have it,
+  `aktar views <upload>` prints the views and downloads it counted, and the
+  MCP server has a read-only `get_views` tool.
+
 ## [0.12.0] - 2026-12-11
 
 ### Added

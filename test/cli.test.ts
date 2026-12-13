@@ -92,6 +92,9 @@ const server = http.createServer((req, res) => {
       return send(200, { app: "Aktar", version: "0.7.0", build: "10", apiVersion: 1, defaultDestinationId: "D1", outputFormat: "url" });
     }
     if (req.method === "GET" && url.pathname === "/v1/destinations") return send(200, { destinations });
+    // Aktar Edge counts (docs/aktar-edge.md E1): OLD_ID's destination has Edge, BUILD_ID's doesn't.
+    if (req.method === "GET" && url.pathname === `/v1/uploads/${OLD_ID}/views`) return send(200, { views: 12, downloads: 1, firstViewedAt: "2026-12-10T08:30:00Z" });
+    if (req.method === "GET" && url.pathname === `/v1/uploads/${BUILD_ID}/views`) return send(404, { error: "This upload's destination has no Aktar Edge." });
     if (req.method === "GET" && url.pathname === "/v1/tokens") {
       return send(200, [
         { id: tokenId(TOKEN), name: "Default", access: "full", createdAt: null, lastUsedAt: "2026-12-08T09:00:00Z", isDefault: true },
@@ -886,5 +889,34 @@ describe("check and gif (docs/checks-and-extras.md part 3)", () => {
     assert.match(result.out, /old\.gif/);
     assert.equal((await cli(["gif"], loggedIn())).code, 2);
     assert.equal((await cli(["gif", "nothing-like-this"], loggedIn())).code, 2);
+  });
+});
+
+describe("Aktar Edge (docs/aktar-edge.md)", () => {
+  test("destinations mark the ones with Edge and --json carries it", async () => {
+    const first = destinations[0] as Record<string, unknown>;
+    first.edge = { url: "https://shots.example.com", mode: "route", version: "1.0.0" };
+    try {
+      const result = await cli(["destinations"], loggedIn());
+      assert.match(result.out, /^\* Screenshots {2}s3 {2}Cloudflare R2 {2}shots {2}D1 {2}edge 1\.0\.0$/m);
+      assert.match(result.out, /^ {2}Builds {2}s3 {2}Amazon S3 {2}builds {2}D2$/m);
+      const json = JSON.parse((await cli(["destinations", "--json"], loggedIn())).out);
+      assert.deepEqual(json[0].edge, { url: "https://shots.example.com", mode: "route", version: "1.0.0" });
+    } finally {
+      delete first.edge;
+    }
+  });
+
+  test("views prints the counts, or the app's reason", async () => {
+    const result = await cli(["views", OLD_ID], loggedIn());
+    assert.equal(result.code, 0);
+    assert.match(result.out, /^old\.png {2}12 views, 1 download$/m);
+    assert.match(result.out, /^First viewed 2026-12-10 08:30:00 UTC$/m);
+    const json = JSON.parse((await cli(["views", OLD_ID, "--json"], loggedIn())).out);
+    assert.deepEqual(json, { views: 12, downloads: 1, firstViewedAt: "2026-12-10T08:30:00Z" });
+    const none = await cli(["views", BUILD_ID], loggedIn());
+    assert.equal(none.code, 1);
+    assert.match(none.err, /has no Aktar Edge/);
+    assert.equal((await cli(["views"], loggedIn())).code, 2);
   });
 });

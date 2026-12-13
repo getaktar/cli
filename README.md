@@ -82,6 +82,7 @@ aktar ocr screenshot.png                    # the text in an image
 aktar gallery <id> <id>                     # one gallery page of uploads from history
 aktar request --title "Logos" --hours 48    # a link others upload files to
 aktar stats --days 7                        # uploads and bytes per destination
+aktar views 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1  # views and downloads counted by Aktar Edge
 aktar check Screenshots                     # check an S3 bucket's settings (exit 1 on a problem)
 aktar gif <upload-id>                       # make a video upload into a GIF and upload it
 aktar qr 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1  # a QR code of an upload in history
@@ -221,6 +222,7 @@ Without a global install, use `"command": "npx", "args": ["-y", "@getaktar/cli",
 | `create_share_page` | An upload's share page (made when it has none and its destination allows pages) |
 | `create_file_request` | A link others upload files to, until it expires (at most 7 days) or is full |
 | `get_stats` | Uploads and bytes in the last days, per destination |
+| `get_views` | Views and downloads of an upload, counted by Aktar Edge |
 | `check_bucket` | Check an S3 destination's bucket settings (read-only) |
 | `convert_to_gif` | Make a video upload into a GIF and upload it |
 | `delete_upload` | Delete an upload from its storage (only with `--allow-delete`). Only uploads with `deletable` in `search_uploads` (not a custom uploader's without a deletion link, or one whose destination isn't on this device) |

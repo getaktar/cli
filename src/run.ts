@@ -54,7 +54,8 @@ Usage:
   aktar status                       Check the connection to Aktar
   aktar tokens                       List Aktar's API tokens and show which one this CLI uses
   aktar destinations                 List destinations and their kind of storage (s3, webdav, sftp, ftp, scp,
-                                     github, immich, pcloud, local, http)
+                                     github, immich, pcloud, local, http); "edge" marks Aktar Edge
+  aktar views <upload>               Views and downloads Aktar Edge counted for an upload (its ID or link)
   aktar history [search]             List recent uploads; search takes Aktar's syntax (tag:bug is:starred
                                      in:design type:image dest:r2 after:2026-11-01 ...)
   aktar tag <upload> <tag>...        Tag an upload from history (its ID or link); untag removes tags
@@ -219,6 +220,8 @@ export async function run(argv: string[], io: IO): Promise<number> {
         return await destinations(options, io, out);
       case "history":
         return await history(args, options, io, out);
+      case "views":
+        return await views(args, options, io, out);
       case "tag":
       case "untag":
         return await tag(command, args, options, io, out);
@@ -723,7 +726,8 @@ async function destinations(options: Options, io: IO, out: (t: string) => void) 
   for (const destination of all) {
     // WebDAV destinations and custom uploaders (kind http) have no bucket; SFTP ones keep their base folder there.
     const where = destination.bucket || "-";
-    out(plain(`${destination.isDefault ? "*" : " "} ${destination.name}  ${destination.kind}  ${destination.providerName}  ${where}  ${destination.id}`));
+    const edge = destination.edge ? `  edge ${destination.edge.version}` : "";
+    out(plain(`${destination.isDefault ? "*" : " "} ${destination.name}  ${destination.kind}  ${destination.providerName}  ${where}  ${destination.id}${edge}`));
   }
   return EXIT.ok;
 }
@@ -745,6 +749,22 @@ async function history(args: string[], options: Options, io: IO, out: (t: string
   }
   if (uploads.length === 0) out("No uploads found.");
   for (const upload of uploads) out(plain(historyLine(upload)));
+  return EXIT.ok;
+}
+
+/** `aktar views <upload>`: what Aktar Edge counted for an upload from history. */
+async function views(args: string[], options: Options, io: IO, out: (t: string) => void) {
+  if (args.length !== 1) throw new UsageError("Pass one upload ID or link from aktar history: aktar views <upload-id|link>.");
+  const aktar = await client(options, io);
+  const match = await libraryTarget(aktar, args[0], "aktar views <upload-id|link>");
+  const counts = await aktar.views(match.id);
+  if (options.json) {
+    out(JSON.stringify(counts, null, 2));
+    return EXIT.ok;
+  }
+  out(plain(`${match.filename}  ${count(counts.views, "view")}, ${count(counts.downloads, "download")}`));
+  out(counts.firstViewedAt ? `First viewed ${counts.firstViewedAt.replace("T", " ").replace(/\.\d+/, "").replace("Z", " UTC")}` : "Not viewed yet.");
+  out("Includes your own visits.");
   return EXIT.ok;
 }
 

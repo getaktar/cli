@@ -174,6 +174,8 @@ const server = http.createServer((req, res) => {
         });
       case `POST /v1/uploads/${UPLOAD_ID}/gif`:
         return send(201, { upload: upload("Screen Recording.gif") });
+      case `GET /v1/uploads/${UPLOAD_ID}/views`:
+        return send(200, { views: 3, downloads: 2, firstViewedAt: null });
       case "GET /v1/stats":
         return send(200, { days: Number(url.searchParams.get("days")), uploads: 2, bytes: 6, destinations: [], shortLinkClicks: 0 });
       default:
@@ -285,7 +287,7 @@ describe("tools/list", () => {
       [
         "get_status", "list_destinations", "search_uploads", "upload_file", "upload_clipboard", "create_short_link", "list_bucket", "create_temporary_link", "get_thumbnail", "list_watched_folders", "pause_watching", "resume_watching",
         "capture_screenshot", "start_recording", "stop_recording", "get_recording", "read_text", "create_gallery", "create_share_page", "create_file_request", "get_stats",
-        "check_bucket", "convert_to_gif",
+        "get_views", "check_bucket", "convert_to_gif",
       ],
     );
     for (const tool of tools) {
@@ -390,6 +392,12 @@ describe("screen, pages and stats (docs/screen-recording.md part 4)", () => {
   test("convert_to_gif returns the new upload", async () => {
     assert.equal((await toolResult("convert_to_gif", { id: UPLOAD_ID })).structuredContent.upload.filename, "Screen Recording.gif");
     assert.equal((await toolResult("convert_to_gif", { id: "nope" })).isError, true);
+  });
+
+  test("get_views returns Aktar Edge's counts and is read only", async () => {
+    assert.deepEqual((await toolResult("get_views", { id: UPLOAD_ID })).structuredContent, { views: 3, downloads: 2, firstViewedAt: null });
+    const listed = (await mcp([{ id: 1, method: "tools/list" }], ["--read-only"])).replies.get(1)!.result.tools.map((tool: { name: string }) => tool.name);
+    assert.ok(listed.includes("get_views"));
   });
 
   test("get_stats asks for the days", async () => {

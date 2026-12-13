@@ -99,7 +99,16 @@ export type Destination = {
   uploadProvider?: string | null;
   /** What it can do; older apps leave it out. Use `capabilitiesOf`. */
   capabilities?: Partial<Capabilities> | null;
+  /** Aktar Edge in front of this destination (docs/aktar-edge.md); null or left out without it. */
+  edge?: EdgeInfo | null;
 };
+
+/** The Aktar Edge Worker a destination has: where Edge links point, how it's reached, its version. */
+export type EdgeInfo = { url: string; mode: "route" | "workersDev" | (string & {}); version: string };
+
+/** An upload's counts from Aktar Edge (E1). firstViewedAt is ISO 8601 or null. */
+export type Views = { views: number; downloads: number; firstViewedAt: string | null };
+
 
 const ALL: Capabilities = {
   keys: true,
@@ -697,6 +706,15 @@ export class Client {
   async createShortLink(id: string) {
     const response = await this.request<{ shortLink: ShortLink; upload: Upload }>("POST", `uploads/${encodeURIComponent(id)}/short-link`);
     return { shortLink: response.shortLink, upload: withShortUrl(response.upload) };
+  }
+
+  /**
+   * Views and downloads Aktar Edge counted for an upload (Mac and desktop
+   * apps with Edge). 404 from an app without the endpoint means update
+   * Aktar; 404 with a message means the destination has no Edge.
+   */
+  async views(id: string) {
+    return newerApp(() => this.request<Views>("GET", `uploads/${encodeURIComponent(id)}/views`));
   }
 
   /** An upload's short link, with clicks when the provider counts them, or null when it has none. */

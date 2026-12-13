@@ -605,6 +605,23 @@ const TOOLS: Tool[] = [
     run: async (args, context) => json(await (await context.client()).stats(optionalInteger(args, "days", 1, 3650))),
   },
   {
+    name: "get_views",
+    title: "Views and downloads",
+    description:
+      "How many times an upload from search_uploads was viewed and downloaded, and when it was first viewed, as counted by Aktar Edge (an optional Worker in the user's Cloudflare account). Includes the user's own visits. Fails if the upload's destination has no Aktar Edge.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string", description: "The upload's ID from search_uploads." } },
+      required: ["id"],
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+    run: async (args, context) => {
+      const id = requiredString(args, "id");
+      if (!UPLOAD_ID.test(id)) throw new ToolError("id must be an upload ID from search_uploads.");
+      return json(await (await context.client()).views(id));
+    },
+  },
+  {
     name: "check_bucket",
     title: "Check a bucket",
     description:
