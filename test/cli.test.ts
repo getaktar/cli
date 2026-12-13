@@ -8,7 +8,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, describe, test } from "node:test";
 import { aDestinationKind, aKindName, capabilitiesOf, isDeletable, supports, tokenId } from "../src/api.js";
-import { run, screenshotName, VERSION, type IO } from "../src/run.js";
+import { linkSeconds, run, screenshotName, VERSION, type IO } from "../src/run.js";
 
 // A stand-in for Aktar's local API: the same routes, auth and error shapes.
 const TOKEN = "test-token";
@@ -101,6 +101,11 @@ const server = http.createServer((req, res) => {
       return send(201, { url: `https://shots.example.com/aktar-limited/abcdefghijklmnopqrstuv/old.png#${downloads}` });
     }
     if (req.method === "POST" && url.pathname === `/v1/uploads/${BUILD_ID}/limited-link`) return send(400, { error: "This destination has no Aktar Edge." });
+    // E3: the app answers a long link through Edge, the same shape as a presigned one.
+    if (req.method === "POST" && /^\/v1\/destinations\/D[12]\/links$/.test(url.pathname)) {
+      const { key, expiresIn } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      return send(200, { url: `https://shots.example.com/_aktar/s/token/${key}?in=${expiresIn}`, expiresAt: "2027-01-12T12:00:00Z" });
+    }
     if (req.method === "GET" && url.pathname === "/v1/tokens") {
       return send(200, [
         { id: tokenId(TOKEN), name: "Default", access: "full", createdAt: null, lastUsedAt: "2026-12-08T09:00:00Z", isDefault: true },
@@ -959,5 +964,41 @@ describe("Aktar Edge (docs/aktar-edge.md)", () => {
     assert.match(none.err, /has no Aktar Edge/);
     assert.equal((await cli(["link", OLD_ID], loggedIn())).code, 2);
     assert.equal((await cli(["link", OLD_ID, "--downloads", "500"], loggedIn())).code, 2);
+  });
+
+  test("link --expires asks for a link that long, over 7 days only with Edge", async () => {
+    const first = destinations[0] as Record<string, unknown>;
+    first.edge = { url: "https://shots.example.com", mode: "route", version: "1.0.0" };
+    try {
+      const result = await cli(["link", OLD_ID, "--expires", "30d"], loggedIn());
+      assert.equal(result.code, 0);
+      assert.equal(result.out, `https://shots.example.com/_aktar/s/token/2026/09/old.png?in=${30 * 86400}\n`);
+      const json = JSON.parse((await cli(["link", OLD_ID, "--expires", "1y", "--json"], loggedIn())).out);
+      assert.equal(json.url, `https://shots.example.com/_aktar/s/token/2026/09/old.png?in=${365 * 86400}`);
+      assert.equal(json.expiresAt, "2027-01-12T12:00:00Z");
+    } finally {
+      delete first.edge;
+    }
+    const short = await cli(["link", BUILD_ID, "--expires", "12h"], loggedIn());
+    assert.equal(short.code, 0);
+    assert.match(short.out, /\?in=43200$/m);
+    const long = await cli(["link", BUILD_ID, "--expires", "30d"], loggedIn());
+    assert.equal(long.code, 2);
+    assert.match(long.err, /over 7 days need Aktar Edge/);
+    assert.equal((await cli(["link", OLD_ID, "--expires", "7d", "--downloads", "1"], loggedIn())).code, 2);
+    assert.equal((await cli(["link", OLD_ID, "--expires", "soon"], loggedIn())).code, 2);
+  });
+
+  test("linkSeconds reads durations and dates", () => {
+    const now = new Date(2026, 11, 13, 12, 0, 0);
+    assert.equal(linkSeconds("30m", now), 1800);
+    assert.equal(linkSeconds("7", now), 7 * 86400);
+    assert.equal(linkSeconds("1y", now), 365 * 86400);
+    assert.equal(linkSeconds("2026-12-14", now), 36 * 3600 - 1);
+    assert.throws(() => linkSeconds("2026-12-01", now), /in the past/);
+    assert.throws(() => linkSeconds("2026-02-30", now), /must be like/);
+    assert.throws(() => linkSeconds("0d", now), /at least a minute/);
+    assert.throws(() => linkSeconds("2101-01-01", now), /past 2100/);
+    assert.throws(() => linkSeconds("100y", now), /past 2100/);
   });
 });

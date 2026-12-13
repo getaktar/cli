@@ -64,6 +64,8 @@ export type MCPOptions = {
 
 /** How long temporary links may work by default: anyone with one can download the file. */
 export const DEFAULT_MAX_LINK_MINUTES = 60;
+/** The longest --max-link-minutes allows: a year. Over 7 days takes Aktar Edge. */
+export const MAX_LINK_MINUTES = 525600;
 /** Tool calls run at once; more wait their turn. */
 const MAX_CONCURRENT_CALLS = 4;
 
@@ -359,7 +361,7 @@ const TOOLS: Tool[] = [
     name: "create_temporary_link",
     title: "Create a temporary link",
     description:
-      "Make a link to a file in a bucket that stops working after a while (a presigned URL), for private buckets or sharing for a limited time. Only destinations with temporaryLinks in their capabilities can (s3); the other kinds can't. Anyone with the link can download the file until it expires, even from a private bucket, so only make one when the user asks. Nothing in the bucket changes.",
+      "Make a link to a file in a bucket that stops working after a while (a presigned URL), for private buckets or sharing for a limited time. Only destinations with temporaryLinks in their capabilities can (s3); the other kinds can't. Anyone with the link can download the file until it expires, even from a private bucket, so only make one when the user asks. Over 7 days only on destinations with edge (Aktar Edge), and only as long as the server allows. Nothing in the bucket changes.",
     inputSchema: {
       type: "object",
       properties: {
@@ -378,6 +380,9 @@ const TOOLS: Tool[] = [
       const destination = await destinationOrSelected(aktar, optionalString(args, "destination"));
       if (!supports(destination, "temporaryLinks")) {
         throw new ToolError(`"${destination.name}" is ${aDestinationKind(destination)}, which can't make temporary links. Share its public link instead.`);
+      }
+      if (minutes > 10080 && !destination.edge) {
+        throw new ToolError(`Links over 7 days (10080 minutes) need Aktar Edge, and "${destination.name}" has none.`);
       }
       return json(await aktar.temporaryLink(destination.id, key, minutes * 60));
     },

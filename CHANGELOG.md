@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   last one), `aktar link <upload> --downloads <n>` makes such a link to a
   file already uploaded, and the MCP server's `upload_file` takes
   `downloads`.
+- Private links longer than 7 days with Aktar Edge: `aktar link <upload>
+  --expires 30d|1y|<YYYY-MM-DD>` (shorter ones are presigned as before), and
+  `--max-link-minutes` for the MCP server goes up to a year, longer than 7
+  days only on destinations with Edge.
 
 ## [0.12.0] - 2026-12-11
 

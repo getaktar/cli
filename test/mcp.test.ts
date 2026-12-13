@@ -331,7 +331,7 @@ describe("tools/list", () => {
     assert.equal((await mcp([], ["--read-only", "--allow-delete"])).code, 2);
     assert.equal((await mcp([], ["--read-only", "--allow-replace"])).code, 2);
     assert.equal((await mcp([], ["--max-link-minutes", "0"])).code, 2);
-    assert.equal((await mcp([], ["--max-link-minutes", "20000"])).code, 2);
+    assert.equal((await mcp([], ["--max-link-minutes", "525601"])).code, 2);
   });
 });
 
@@ -619,6 +619,8 @@ describe("tools/call", () => {
     assert.match(long.content[0].text, /minutes must be a whole number from 1 to 60/);
     const allowed = await toolResult("create_temporary_link", { key: "a.txt", destination: "Builds", minutes: 120 }, ["--max-link-minutes", "120"]);
     assert.equal(allowed.isError, undefined);
+    const month = await toolResult("create_temporary_link", { key: "a.txt", destination: "Builds", minutes: 43200 }, ["--max-link-minutes", "43200"]);
+    assert.match(month.content[0].text, /over 7 days \(10080 minutes\) need Aktar Edge/);
   });
 
   test("destinations have a kind, and kinds without temporary links or Delete after are refused plainly", async () => {

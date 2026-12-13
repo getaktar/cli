@@ -18,7 +18,7 @@ import {
   type Upload,
 } from "./api.js";
 import { configPath, loadConnection, parsePort, removeConnection, saveConnection } from "./config.js";
-import { DEFAULT_MAX_LINK_MINUTES, mcpRoots, serveMCP } from "./mcp.js";
+import { DEFAULT_MAX_LINK_MINUTES, MAX_LINK_MINUTES, mcpRoots, serveMCP } from "./mcp.js";
 import { encodeQR, qrPNG, qrText } from "./qr.js";
 
 export const VERSION = "0.12.0";
@@ -94,6 +94,8 @@ Upload options:
 
 Link options:
       --downloads <n>          The link stops after 1 to 100 downloads; the upload's own link keeps working
+      --expires <time>         The link works for 30m, 12h, 7d, 30d, 1y (a number alone is days) or until
+                               the end of a date (YYYY-MM-DD); over 7 days needs Aktar Edge
 
 Capture and record options:
       --display <n>            Display to capture or record (1 = the main one, the default)
@@ -119,7 +121,8 @@ MCP options:
       --read-only              Only offer tools that change nothing in a bucket (search, list, links, thumbnails)
       --allow-replace          Also offer replace_file, which overwrites files in a bucket
       --allow-delete           Also offer delete_upload and replace_file
-      --max-link-minutes <n>   Longest temporary link create_temporary_link makes (default ${DEFAULT_MAX_LINK_MINUTES}, at most 10080)
+      --max-link-minutes <n>   Longest temporary link create_temporary_link makes (default ${DEFAULT_MAX_LINK_MINUTES}, at most
+                               525600; over 10080, 7 days, only on destinations with Aktar Edge)
       --log <file>             Append each tool call to this file
 
 History options:
@@ -616,8 +619,8 @@ async function mcp(args: string[], options: Options, io: IO) {
   if (options["read-only"] && options["allow-delete"]) throw new UsageError("--read-only and --allow-delete can't be combined.");
   if (options["read-only"] && options["allow-replace"]) throw new UsageError("--read-only and --allow-replace can't be combined.");
   const maxLinkMinutes = options["max-link-minutes"] === undefined ? DEFAULT_MAX_LINK_MINUTES : Number(options["max-link-minutes"]);
-  if (!Number.isInteger(maxLinkMinutes) || maxLinkMinutes < 1 || maxLinkMinutes > 10080) {
-    throw new UsageError("--max-link-minutes must be a whole number from 1 to 10080 (7 days).");
+  if (!Number.isInteger(maxLinkMinutes) || maxLinkMinutes < 1 || maxLinkMinutes > MAX_LINK_MINUTES) {
+    throw new UsageError(`--max-link-minutes must be a whole number from 1 to ${MAX_LINK_MINUTES} (1 year).`);
   }
   if (options.log !== undefined && !options.log.trim()) throw new UsageError("--log needs a file name.");
   const cwd = await realpath(process.cwd()).catch(() => process.cwd());
@@ -802,17 +805,61 @@ async function views(args: string[], options: Options, io: IO, out: (t: string) 
 
 // MARK: - link
 
+/** Presigned links end after 7 days at most; longer ones come from Aktar Edge. */
+const PRESIGNED_MAX_SECONDS = 7 * 24 * 3600;
+
 async function link(args: string[], options: Options, io: IO, out: (t: string) => void) {
-  const usage = "aktar link <upload-id|link> --downloads <n>";
+  const usage = "aktar link <upload-id|link> --downloads <n> | --expires <time>";
   if (args.length !== 1) throw new UsageError(`Pass one upload ID or link from aktar history: ${usage}.`);
   const downloads = downloadLimit(options.downloads);
-  if (downloads === undefined) throw new UsageError(`Say how many downloads the link allows: ${usage}.`);
+  if (downloads !== undefined && options.expires !== undefined) throw new UsageError("Pass --downloads or --expires, not both.");
+  if (downloads === undefined && options.expires === undefined) throw new UsageError(`Say how many downloads or how long the link works: ${usage}.`);
+  const seconds = options.expires === undefined ? undefined : linkSeconds(options.expires, new Date());
   const aktar = await client(options, io);
   const match = await libraryTarget(aktar, args[0], usage);
-  const { url } = await aktar.limitedLink(match.id, downloads);
-  if (options.json) out(JSON.stringify({ url, downloads }, null, 2));
-  else out(url);
+  if (downloads !== undefined) {
+    const { url } = await aktar.limitedLink(match.id, downloads);
+    out(options.json ? JSON.stringify({ url, downloads }, null, 2) : url);
+    return EXIT.ok;
+  }
+  const destination = (await aktar.destinations()).find((candidate) => candidate.id === match.destinationId);
+  if (!destination) throw new UsageError(`${match.filename}'s destination isn't on this device.`);
+  if (!supports(destination, "temporaryLinks")) {
+    throw new UsageError(`"${destination.name}" is ${aDestinationKind(destination)}, which can't make temporary links.`);
+  }
+  if (seconds! > PRESIGNED_MAX_SECONDS && !destination.edge) {
+    throw new UsageError(`Links over 7 days need Aktar Edge. ${noEdgeMessage(destination)}`);
+  }
+  const created = await aktar.temporaryLink(destination.id, match.objectKey, seconds!);
+  if (options.json) out(JSON.stringify(created, null, 2));
+  else out(created.url);
   return EXIT.ok;
+}
+
+/**
+ * `--expires` for aktar link, in seconds from `now`: 30m, 12h, 7d, 30d, 1y
+ * (a number alone is days), or a date (YYYY-MM-DD), which lasts to 23:59:59
+ * local time that day. One minute to the end of 2100.
+ */
+export function linkSeconds(value: string, now: Date) {
+  const message = "--expires must be like 30m, 12h, 7d, 30d or 1y, or a date (YYYY-MM-DD).";
+  const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  let seconds: number;
+  if (date) {
+    const [year, month, day] = date.slice(1).map(Number);
+    const end = new Date(year, month - 1, day, 23, 59, 59);
+    if (end.getFullYear() !== year || end.getMonth() !== month - 1 || end.getDate() !== day) throw new UsageError(message);
+    seconds = Math.floor((end.getTime() - now.getTime()) / 1000);
+    if (seconds <= 0) throw new UsageError("--expires is a date in the past.");
+  } else {
+    const match = /^(\d+)(m|h|d|y)?$/.exec(value);
+    if (!match) throw new UsageError(message);
+    const unit = { m: 60, h: 3600, d: 86400, y: 365 * 86400 }[(match[2] ?? "d") as "m" | "h" | "d" | "y"];
+    seconds = Number(match[1]) * unit;
+    if (seconds < 60) throw new UsageError("--expires must be at least a minute.");
+  }
+  if (now.getTime() + seconds * 1000 > new Date(2100, 11, 31, 23, 59, 59).getTime()) throw new UsageError("--expires can't go past 2100.");
+  return seconds;
 }
 
 /** A search term's value, quoted when it has a space. */

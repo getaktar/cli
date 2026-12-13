@@ -85,6 +85,7 @@ aktar stats --days 7                        # uploads and bytes per destination
 aktar views 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1  # views and downloads counted by Aktar Edge
 aktar upload contract.pdf --downloads 1     # a one-time link (Aktar Edge); the file goes with the download
 aktar link 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1 --downloads 3  # a copy that stops after 3 downloads
+aktar link 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1 --expires 30d  # a private link for 30 days (over 7 needs Aktar Edge)
 aktar check Screenshots                     # check an S3 bucket's settings (exit 1 on a problem)
 aktar gif <upload-id>                       # make a video upload into a GIF and upload it
 aktar qr 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1  # a QR code of an upload in history
@@ -94,6 +95,8 @@ aktar short 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1  # a short link for an upload i
 Without `-d`, files go to the destination selected in Aktar's menu bar. Uploads show up in Aktar's history like any other.
 
 `--downloads <n>` (1 to 100) needs a destination with Aktar Edge: the link stops after that many downloads and the file is deleted with the last one. It skips the path template, share page and short link. `aktar link <upload> --downloads <n>` does the same for a file already uploaded, as a copy, and leaves the upload's own link working.
+
+`aktar link <upload> --expires <time>` prints a private link that works for `30m`, `12h`, `7d`, `30d`, `1y` (a number alone is days) or until the end of a date (`2027-03-31`). Up to 7 days it's a presigned URL; longer ones need Aktar Edge on the destination, which signs them.
 
 `--format` chooses what's printed: `url` (default), `markdown`, `html`, or `custom` (your template from Aktar). `--expires` takes 1, 3, 7, 14, 30, 60, 90, 180 or 365 days and needs Aktar's auto-delete rule for that duration on the destination; without it, files are kept. Aktar apps from before the longer durations accept only 1, 7, 14 and 30, and a bucket they set up has only those four rules: Check Again under Auto-Delete in the destination's settings adds the rest.
 
@@ -211,7 +214,7 @@ Without a global install, use `"command": "npx", "args": ["-y", "@getaktar/cli",
 | `search_uploads` | Search upload history with Aktar's search syntax (`tag:bug is:starred type:image`...), with each upload's short link, tags, star and note |
 | `list_destinations` | Destinations, their kind (`s3`, `webdav`, `sftp`, `ftp`, `scp`, `github`, `immich`, `pcloud`, `local`, `http` for a custom uploader), what each can do (`capabilities`) and what file types each is used for |
 | `list_bucket` | Browse a bucket's folders and files (not for custom uploaders, Immich or SCP, which can't list) |
-| `create_temporary_link` | A link that stops working after a while (presigned URL). This gives access: anyone with the link can download the file until it expires, even from a private bucket. At most 60 minutes unless `--max-link-minutes` allows more. Only `s3` destinations; the other kinds are refused with a plain message |
+| `create_temporary_link` | A link that stops working after a while (presigned URL). This gives access: anyone with the link can download the file until it expires, even from a private bucket. At most 60 minutes unless `--max-link-minutes` allows more (up to a year; over 7 days only on destinations with Aktar Edge). Only `s3` destinations; the other kinds are refused with a plain message |
 | `get_thumbnail` | A preview image of an upload (Mac 0.13.0 / Windows 0.6.0) |
 | `list_watched_folders` | Watched folders and their status |
 | `pause_watching` | Pause watched folders, for a number of minutes or until resumed (Mac 0.11.0 / Windows 0.4.0) |
