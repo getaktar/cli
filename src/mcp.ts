@@ -193,6 +193,12 @@ const TOOLS: Tool[] = [
         },
         expires: { type: "integer", enum: [0, 1, 3, 7, 14, 30, 60, 90, 180, 365], description: "Delete after this many days (only destinations with expiryRules, that is s3, with Aktar's auto-delete rules on). 0 or left out keeps the file." },
         short: shortProperty,
+        downloads: {
+          type: "integer",
+          minimum: 1,
+          maximum: 100,
+          description: "Make the link stop after this many downloads (1 = a one-time link) and delete the file with the last one. Only destinations with edge (Aktar Edge); not with folder, expires or short.",
+        },
       },
       required: ["path"],
     },
@@ -203,6 +209,10 @@ const TOOLS: Tool[] = [
       const expires = optionalInteger(args, "expires", 0, 365);
       if (expires !== undefined && ![0, 1, 3, 7, 14, 30, 60, 90, 180, 365].includes(expires)) throw new ToolError("expires must be 0, 1, 3, 7, 14, 30, 60, 90, 180 or 365.");
       if (folder !== undefined && expires) throw new ToolError("folder and expires can't be combined.");
+      const downloads = optionalInteger(args, "downloads", 1, 100);
+      if (downloads !== undefined && (folder !== undefined || expires || optionalBoolean(args, "short"))) {
+        throw new ToolError("downloads can't be combined with folder, expires or short.");
+      }
       const file = await readableFile(requiredString(args, "path"), context.options, context.env);
       try {
         const aktar = await context.client();
@@ -210,12 +220,16 @@ const TOOLS: Tool[] = [
         if (destination && folder !== undefined && !supports(destination, "folders")) {
           throw new ToolError(`${keylessMessage(destination)}, so leave folder out.`);
         }
+        if (destination && downloads !== undefined && !destination.edge) {
+          throw new ToolError(`"${destination.name}" has no Aktar Edge, so leave downloads out.`);
+        }
         const uploaded = await aktar.uploadFile(file, {
           filename: name === undefined ? undefined : uploadName(name, file.path),
           destinationId: destination?.id,
           prefix: folder,
           expires,
           short: optionalBoolean(args, "short"),
+          downloads,
         });
         return json({ upload: uploaded });
       } finally {

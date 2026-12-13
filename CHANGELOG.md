@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the app): `aktar destinations` marks destinations that have it,
   `aktar views <upload>` prints the views and downloads it counted, and the
   MCP server has a read-only `get_views` tool.
+- Download limits with Aktar Edge: `aktar upload --downloads <n>` makes a
+  link that stops after 1 to 100 downloads (the file is deleted with the
+  last one), `aktar link <upload> --downloads <n>` makes such a link to a
+  file already uploaded, and the MCP server's `upload_file` takes
+  `downloads`.
 
 ## [0.12.0] - 2026-12-11
 

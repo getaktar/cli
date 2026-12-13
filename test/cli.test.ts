@@ -95,6 +95,12 @@ const server = http.createServer((req, res) => {
     // Aktar Edge counts (docs/aktar-edge.md E1): OLD_ID's destination has Edge, BUILD_ID's doesn't.
     if (req.method === "GET" && url.pathname === `/v1/uploads/${OLD_ID}/views`) return send(200, { views: 12, downloads: 1, firstViewedAt: "2026-12-10T08:30:00Z" });
     if (req.method === "GET" && url.pathname === `/v1/uploads/${BUILD_ID}/views`) return send(404, { error: "This upload's destination has no Aktar Edge." });
+    // E2 limited links: the same split.
+    if (req.method === "POST" && url.pathname === `/v1/uploads/${OLD_ID}/limited-link`) {
+      const { downloads } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      return send(201, { url: `https://shots.example.com/aktar-limited/abcdefghijklmnopqrstuv/old.png#${downloads}` });
+    }
+    if (req.method === "POST" && url.pathname === `/v1/uploads/${BUILD_ID}/limited-link`) return send(400, { error: "This destination has no Aktar Edge." });
     if (req.method === "GET" && url.pathname === "/v1/tokens") {
       return send(200, [
         { id: tokenId(TOKEN), name: "Default", access: "full", createdAt: null, lastUsedAt: "2026-12-08T09:00:00Z", isDefault: true },
@@ -918,5 +924,40 @@ describe("Aktar Edge (docs/aktar-edge.md)", () => {
     assert.equal(none.code, 1);
     assert.match(none.err, /has no Aktar Edge/);
     assert.equal((await cli(["views"], loggedIn())).code, 2);
+  });
+
+  test("upload --downloads sends the limit and refuses what can't go with it", async () => {
+    const first = destinations[0] as Record<string, unknown>;
+    first.edge = { url: "https://shots.example.com", mode: "route", version: "1.0.0" };
+    try {
+      received.length = 0;
+      const result = await cli(["upload", path.join(dir, "a.png"), "-d", "screenshots", "--downloads", "1"], loggedIn());
+      assert.equal(result.code, 0);
+      const upload = received.find((request) => request.url.startsWith("/v1/uploads?"));
+      assert.ok(upload);
+      assert.equal(new URL(upload.url, "http://x").searchParams.get("downloads"), "1");
+    } finally {
+      delete first.edge;
+    }
+    const noEdge = await cli(["upload", path.join(dir, "a.png"), "-d", "builds", "--downloads", "3"], loggedIn());
+    assert.equal(noEdge.code, 2);
+    assert.match(noEdge.err, /"Builds" has no Aktar Edge/);
+    for (const extra of [["--downloads", "0"], ["--downloads", "101"], ["--downloads", "2", "--folder", "x"], ["--downloads", "2", "--short"]]) {
+      assert.equal((await cli(["upload", path.join(dir, "a.png"), ...extra], loggedIn())).code, 2, extra.join(" "));
+    }
+    assert.equal((await cli(["upload", "--clipboard", "--downloads", "1"], loggedIn())).code, 2);
+  });
+
+  test("link --downloads prints the limited link, or the app's reason", async () => {
+    const result = await cli(["link", OLD_ID, "--downloads", "3"], loggedIn());
+    assert.equal(result.code, 0);
+    assert.equal(result.out, "https://shots.example.com/aktar-limited/abcdefghijklmnopqrstuv/old.png#3\n");
+    const json = JSON.parse((await cli(["link", OLD_ID, "--downloads", "1", "--json"], loggedIn())).out);
+    assert.deepEqual(json, { url: "https://shots.example.com/aktar-limited/abcdefghijklmnopqrstuv/old.png#1", downloads: 1 });
+    const none = await cli(["link", BUILD_ID, "--downloads", "1"], loggedIn());
+    assert.equal(none.code, 1);
+    assert.match(none.err, /has no Aktar Edge/);
+    assert.equal((await cli(["link", OLD_ID], loggedIn())).code, 2);
+    assert.equal((await cli(["link", OLD_ID, "--downloads", "500"], loggedIn())).code, 2);
   });
 });

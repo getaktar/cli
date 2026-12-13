@@ -614,7 +614,9 @@ export class Client {
    * name Aktar goes by: {filename} and {ext} in the template, and history.
    * `expires` is in days; leaving it out keeps the file, whatever Aktar's
    * menu bar is set to. `short` makes a short link (true) or doesn't
-   * (false); left out, the destination's setting decides.
+   * (false); left out, the destination's setting decides. `downloads`
+   * (1 to 100, Aktar Edge) makes the link stop after that many downloads and
+   * the file deleted with the last one; the answer's `url` is that link.
    */
   async uploadFile(
     file: FileSource,
@@ -624,6 +626,7 @@ export class Client {
       prefix?: string;
       expires?: number;
       short?: boolean;
+      downloads?: number;
       onProgress?: (fraction: number) => void;
     } = {},
   ) {
@@ -715,6 +718,15 @@ export class Client {
    */
   async views(id: string) {
     return newerApp(() => this.request<Views>("GET", `uploads/${encodeURIComponent(id)}/views`));
+  }
+
+  /**
+   * A link to an upload that stops after `downloads` downloads (1 to 100),
+   * through Aktar Edge. The file is copied under a new key and deleted with
+   * the last download; the upload itself stays.
+   */
+  async limitedLink(id: string, downloads: number) {
+    return newerApp(() => this.request<{ url: string }>("POST", `uploads/${encodeURIComponent(id)}/limited-link`, { json: { downloads } }));
   }
 
   /** An upload's short link, with clicks when the provider counts them, or null when it has none. */

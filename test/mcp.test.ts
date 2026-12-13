@@ -57,7 +57,7 @@ const server = http.createServer((req, res) => {
       case "GET /v1/destinations":
         return send(200, {
           destinations: [
-            { id: "D1", name: "Files", provider: "cloudflareR2", providerName: "Cloudflare R2", bucket: "files", publicBaseURL: "https://files.example.com", isDefault: true },
+            { id: "D1", name: "Files", provider: "cloudflareR2", providerName: "Cloudflare R2", bucket: "files", publicBaseURL: "https://files.example.com", isDefault: true, edge: { url: "https://files.example.com", mode: "route", version: "1.0.0" } },
             { id: "D2", name: "Builds", provider: "amazonS3", providerName: "Amazon S3", bucket: "builds", publicBaseURL: "https://builds.example.com", isDefault: false },
             { id: "D3", name: "Server", kind: "sftp", provider: "sftp", providerName: "SFTP", bucket: "/var/www/files", publicBaseURL: "https://files.example.org", isDefault: false },
             { id: "D4", name: "Later", kind: "ipfs", provider: "ipfs", providerName: "IPFS", bucket: "", publicBaseURL: "https://later.example.org", isDefault: false },
@@ -451,6 +451,19 @@ describe("tools/call", () => {
     assert.equal(await sentShort({ short: false }), "0");
     assert.equal(await sentShort({}), null);
     assert.match((await toolResult("upload_file", { path: file, short: "yes" })).content[0].text, /short must be true or false/);
+  });
+
+  test("upload_file passes downloads only where Aktar Edge is", async () => {
+    const file = path.join(dir, "shared", "notes.txt");
+    received.length = 0;
+    const result = await toolResult("upload_file", { path: file, destination: "Files", downloads: 1 });
+    assert.equal(result.isError, undefined);
+    const sent = received.find((request) => request.method === "POST");
+    assert.ok(sent);
+    assert.equal(new URL(sent.url, "http://x").searchParams.get("downloads"), "1");
+    assert.match((await toolResult("upload_file", { path: file, destination: "Builds", downloads: 1 })).content[0].text, /has no Aktar Edge/);
+    assert.match((await toolResult("upload_file", { path: file, downloads: 101 })).content[0].text, /downloads must be a whole number from 1 to 100/);
+    assert.match((await toolResult("upload_file", { path: file, downloads: 2, short: true })).content[0].text, /can't be combined/);
   });
 
   test("--root keeps uploads inside its folders, symlinks included", async () => {

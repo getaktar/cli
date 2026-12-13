@@ -55,6 +55,8 @@ Usage:
   aktar tokens                       List Aktar's API tokens and show which one this CLI uses
   aktar destinations                 List destinations and their kind of storage (s3, webdav, sftp, ftp, scp,
                                      github, immich, pcloud, local, http); "edge" marks Aktar Edge
+  aktar link <upload> [options]      Make a link to an upload from history that stops after some downloads
+                                     (--downloads) or on a date (--expires), with Aktar Edge
   aktar views <upload>               Views and downloads Aktar Edge counted for an upload (its ID or link)
   aktar history [search]             List recent uploads; search takes Aktar's syntax (tag:bug is:starred
                                      in:design type:image dest:r2 after:2026-11-01 ...)
@@ -87,6 +89,11 @@ Upload options:
       --no-short               Don't make a short link this time
       --qr                     Also print a QR code of each link
       --clipboard              Upload what's on the clipboard instead of files
+      --downloads <n>          Stop the link after 1 to 100 downloads and delete the file with the last one
+                               (destinations with Aktar Edge; 1 makes a one-time link)
+
+Link options:
+      --downloads <n>          The link stops after 1 to 100 downloads; the upload's own link keeps working
 
 Capture and record options:
       --display <n>            Display to capture or record (1 = the main one, the default)
@@ -174,6 +181,7 @@ export async function run(argv: string[], io: IO): Promise<number> {
         "max-files": { type: "string" },
         "max-mb": { type: "string" },
         days: { type: "string" },
+        downloads: { type: "string" },
         help: { type: "boolean", short: "h" },
         version: { type: "boolean", short: "v" },
       },
@@ -222,6 +230,8 @@ export async function run(argv: string[], io: IO): Promise<number> {
         return await history(args, options, io, out);
       case "views":
         return await views(args, options, io, out);
+      case "link":
+        return await link(args, options, io, out);
       case "tag":
       case "untag":
         return await tag(command, args, options, io, out);
@@ -298,6 +308,7 @@ type Options = {
   "allow-replace"?: boolean;
   "max-link-minutes"?: string;
   log?: string;
+  downloads?: string;
   display?: string;
   window?: string;
   upload?: boolean;
@@ -348,6 +359,12 @@ async function upload(files: string[], options: Options, io: IO, out: (t: string
   if (options.short && options["no-short"]) throw new UsageError("--short and --no-short can't be combined.");
   const short = options.short ? true : options["no-short"] ? false : undefined;
   const filename = options.name === undefined ? undefined : uploadName(options.name, files[0]);
+  const downloads = downloadLimit(options.downloads);
+  if (downloads !== undefined) {
+    if (options.clipboard) throw new UsageError("--downloads only works with files.");
+    if (options.folder !== undefined || expires) throw new UsageError("--downloads can't be combined with --folder or --expires.");
+    if (short) throw new UsageError("Links with a download limit get no short link.");
+  }
 
   // Check the files before uploading anything, so a typo doesn't leave half a batch uploaded.
   for (const file of files) {
@@ -359,6 +376,7 @@ async function upload(files: string[], options: Options, io: IO, out: (t: string
   const aktar = await client(options, io);
   const destination = options.destination ? await findDestination(aktar, options.destination) : undefined;
   if (destination && expires && !supports(destination, "expiryRules")) throw new UsageError(noExpiryMessage(destination));
+  if (destination && downloads !== undefined && !destination.edge) throw new UsageError(noEdgeMessage(destination));
   if (destination && options.folder !== undefined && !supports(destination, "folders")) {
     throw new UsageError(`${keylessMessage(destination)}, so --folder doesn't work with it.`);
   }
@@ -382,6 +400,7 @@ async function upload(files: string[], options: Options, io: IO, out: (t: string
         prefix: options.folder,
         expires,
         short,
+        downloads,
         onProgress: showProgress ? (fraction) => io.stderr.write(`\r${file}  ${Math.round(fraction * 100)}%`) : undefined,
       });
       if (showProgress) io.stderr.write("\r\u001b[2K");
@@ -502,6 +521,19 @@ const useColor = (io: IO) => Boolean(io.stdout.isTTY) && !io.env.NO_COLOR;
  */
 export function plain(text: string, { lines = false } = {}): string {
   return text.replace(lines ? /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g : /[\u0000-\u001f\u007f-\u009f]/g, "?");
+}
+
+/** `--downloads`: a whole number from 1 to 100, or undefined when left out. */
+function downloadLimit(value: string | undefined) {
+  if (value === undefined) return undefined;
+  const downloads = Number(value);
+  if (!Number.isInteger(downloads) || downloads < 1 || downloads > 100) throw new UsageError("--downloads must be a whole number from 1 to 100.");
+  return downloads;
+}
+
+/** Why a download limit or a long link doesn't work on a destination. */
+function noEdgeMessage(destination: Destination) {
+  return `"${destination.name}" has no Aktar Edge. Set it up in Aktar's settings for the destination first.`;
 }
 
 /** Why --expires doesn't apply to a destination whose kind has no Delete after. */
@@ -765,6 +797,21 @@ async function views(args: string[], options: Options, io: IO, out: (t: string) 
   out(plain(`${match.filename}  ${count(counts.views, "view")}, ${count(counts.downloads, "download")}`));
   out(counts.firstViewedAt ? `First viewed ${counts.firstViewedAt.replace("T", " ").replace(/\.\d+/, "").replace("Z", " UTC")}` : "Not viewed yet.");
   out("Includes your own visits.");
+  return EXIT.ok;
+}
+
+// MARK: - link
+
+async function link(args: string[], options: Options, io: IO, out: (t: string) => void) {
+  const usage = "aktar link <upload-id|link> --downloads <n>";
+  if (args.length !== 1) throw new UsageError(`Pass one upload ID or link from aktar history: ${usage}.`);
+  const downloads = downloadLimit(options.downloads);
+  if (downloads === undefined) throw new UsageError(`Say how many downloads the link allows: ${usage}.`);
+  const aktar = await client(options, io);
+  const match = await libraryTarget(aktar, args[0], usage);
+  const { url } = await aktar.limitedLink(match.id, downloads);
+  if (options.json) out(JSON.stringify({ url, downloads }, null, 2));
+  else out(url);
   return EXIT.ok;
 }
 
