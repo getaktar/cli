@@ -109,6 +109,16 @@ export type EdgeInfo = { url: string; mode: "route" | "workersDev" | (string & {
 /** An upload's counts from Aktar Edge (E1). firstViewedAt is ISO 8601 or null. */
 export type Views = { views: number; downloads: number; firstViewedAt: string | null };
 
+/** A comment on a share page (E4): the name is empty when the visitor left it out; at is ISO 8601. */
+export type Comment = { id: number | string; name: string; body: string; at: string };
+
+/**
+ * An upload's share page comments from Aktar Edge (E4): whether comments and
+ * reactions are on, whether Turnstile checks them (else only rate limits),
+ * reaction counts in the widget's order and the comments, newest last.
+ */
+export type Comments = { enabled: boolean; turnstile: boolean; reactions: Record<string, number>; comments: Comment[] };
+
 
 const ALL: Capabilities = {
   keys: true,
@@ -727,6 +737,27 @@ export class Client {
    */
   async limitedLink(id: string, downloads: number) {
     return newerApp(() => this.request<{ url: string }>("POST", `uploads/${encodeURIComponent(id)}/limited-link`, { json: { downloads } }));
+  }
+
+  /**
+   * Comments and reactions on an upload's share page (the gallery page for a
+   * gallery), from Aktar Edge. 404 with a message means no Edge, 400 means
+   * no share page.
+   */
+  async comments(id: string) {
+    return newerApp(() => this.request<Comments>("GET", `uploads/${encodeURIComponent(id)}/comments`));
+  }
+
+  /** Turns comments and reactions on or off for an upload's share page; answers like comments(). */
+  async setComments(id: string, enabled: boolean) {
+    return newerApp(() => this.request<Comments>("PUT", `uploads/${encodeURIComponent(id)}/comments`, { json: { enabled } }));
+  }
+
+  /** Deletes one comment from an upload's share page. */
+  async deleteComment(id: string, commentId: string) {
+    return newerApp(() =>
+      this.request<{ ok: boolean }>("DELETE", `uploads/${encodeURIComponent(id)}/comments/${encodeURIComponent(commentId)}`),
+    );
   }
 
   /** An upload's short link, with clicks when the provider counts them, or null when it has none. */

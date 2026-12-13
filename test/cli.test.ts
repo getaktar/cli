@@ -95,6 +95,21 @@ const server = http.createServer((req, res) => {
     // Aktar Edge counts (docs/aktar-edge.md E1): OLD_ID's destination has Edge, BUILD_ID's doesn't.
     if (req.method === "GET" && url.pathname === `/v1/uploads/${OLD_ID}/views`) return send(200, { views: 12, downloads: 1, firstViewedAt: "2026-12-10T08:30:00Z" });
     if (req.method === "GET" && url.pathname === `/v1/uploads/${BUILD_ID}/views`) return send(404, { error: "This upload's destination has no Aktar Edge." });
+    // Share page comments (E4): OLD_ID has a page on an Edge destination, BUILD_ID's destination has no Edge.
+    if (url.pathname === `/v1/uploads/${OLD_ID}/comments` && (req.method === "GET" || req.method === "PUT")) {
+      const enabled = req.method === "PUT" ? Boolean(JSON.parse(Buffer.concat(chunks).toString("utf8")).enabled) : true;
+      return send(200, {
+        enabled,
+        turnstile: false,
+        reactions: { "👍": 3, "❤️": 0, "🎉": 1 },
+        comments: [
+          { id: 7, name: "Ayşe", body: "Nice shot\nThanks", at: "2026-12-12T09:15:00Z" },
+          { id: 9, name: "", body: "Where is this?", at: "2026-12-13T18:02:30.500Z" },
+        ],
+      });
+    }
+    if (req.method === "DELETE" && url.pathname === `/v1/uploads/${OLD_ID}/comments/7`) return send(200, { ok: true });
+    if (req.method === "GET" && url.pathname === `/v1/uploads/${BUILD_ID}/comments`) return send(404, { error: "This upload's destination has no Aktar Edge." });
     // E2 limited links: the same split.
     if (req.method === "POST" && url.pathname === `/v1/uploads/${OLD_ID}/limited-link`) {
       const { downloads } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -1000,5 +1015,41 @@ describe("Aktar Edge (docs/aktar-edge.md)", () => {
     assert.throws(() => linkSeconds("0d", now), /at least a minute/);
     assert.throws(() => linkSeconds("2101-01-01", now), /past 2100/);
     assert.throws(() => linkSeconds("100y", now), /past 2100/);
+  });
+});
+
+describe("Aktar Edge comments (docs/aktar-edge.md E4)", () => {
+  test("comments prints the state, reactions and comments", async () => {
+    const result = await cli(["comments", OLD_ID], loggedIn());
+    assert.equal(result.code, 0);
+    assert.match(result.out, /^old\.png {2}comments and reactions on$/m);
+    assert.match(result.out, /^Comments are checked by rate limits only\.$/m);
+    assert.match(result.out, /^Reactions: 👍 3 {2}🎉 1$/m);
+    assert.match(result.out, /^7 {2}Ayşe {2}2026-12-12 09:15:00 UTC\n {2}Nice shot\n {2}Thanks$/m);
+    assert.match(result.out, /^9 {2}Anonymous {2}2026-12-13 18:02:30 UTC\n {2}Where is this\?$/m);
+    const json = JSON.parse((await cli(["comments", OLD_ID, "--json"], loggedIn())).out);
+    assert.equal(json.comments.length, 2);
+    assert.equal(json.reactions["👍"], 3);
+  });
+
+  test("--on and --off turn them on and off, --delete deletes one", async () => {
+    received.length = 0;
+    assert.match((await cli(["comments", OLD_ID, "--off"], loggedIn())).out, /comments and reactions off$/m);
+    assert.match((await cli(["comments", OLD_ID, "--on"], loggedIn())).out, /comments and reactions on$/m);
+    const deleted = await cli(["comments", OLD_ID, "--delete", "7"], loggedIn());
+    assert.equal(deleted.code, 0);
+    assert.match(deleted.out, /^Deleted comment 7\.$/m);
+    assert.ok(received.some((request) => request.url === `/v1/uploads/${OLD_ID}/comments/7`));
+    assert.deepEqual(JSON.parse((await cli(["comments", OLD_ID, "--delete", "7", "--json"], loggedIn())).out), { ok: true });
+  });
+
+  test("refuses bad options and prints the app's reason", async () => {
+    assert.equal((await cli(["comments"], loggedIn())).code, 2);
+    assert.equal((await cli(["comments", OLD_ID, "--on", "--off"], loggedIn())).code, 2);
+    assert.equal((await cli(["comments", OLD_ID, "--on", "--delete", "7"], loggedIn())).code, 2);
+    assert.equal((await cli(["comments", OLD_ID, "--delete", "abc"], loggedIn())).code, 2);
+    const none = await cli(["comments", BUILD_ID], loggedIn());
+    assert.equal(none.code, 1);
+    assert.match(none.err, /has no Aktar Edge/);
   });
 });

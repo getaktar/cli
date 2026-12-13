@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   --expires 30d|1y|<YYYY-MM-DD>` (shorter ones are presigned as before), and
   `--max-link-minutes` for the MCP server goes up to a year, longer than 7
   days only on destinations with Edge.
+- Share page comments and reactions with Aktar Edge: `aktar comments
+  <upload>` prints whether they're on, the reaction counts and the
+  comments, `--on` and `--off` turn them on and off and `--delete
+  <comment-id>` deletes a comment. The MCP server has `get_comments`,
+  `set_comments` and `delete_comment` (only with `--allow-delete`).
 
 ## [0.12.0] - 2026-12-11
 

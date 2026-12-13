@@ -174,6 +174,14 @@ const server = http.createServer((req, res) => {
         });
       case `POST /v1/uploads/${UPLOAD_ID}/gif`:
         return send(201, { upload: upload("Screen Recording.gif") });
+      case `GET /v1/uploads/${UPLOAD_ID}/comments`:
+        return send(200, { enabled: true, turnstile: true, reactions: { "👍": 2 }, comments: [{ id: 4, name: "", body: "Hi", at: "2026-12-13T10:00:00Z" }] });
+      case `PUT /v1/uploads/${UPLOAD_ID}/comments`: {
+        const enabled = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}").enabled;
+        return send(200, { enabled, turnstile: true, reactions: {}, comments: [] });
+      }
+      case `DELETE /v1/uploads/${UPLOAD_ID}/comments/4`:
+        return send(200, { ok: true });
       case `GET /v1/uploads/${UPLOAD_ID}/views`:
         return send(200, { views: 3, downloads: 2, firstViewedAt: null });
       case "GET /v1/stats":
@@ -287,7 +295,7 @@ describe("tools/list", () => {
       [
         "get_status", "list_destinations", "search_uploads", "upload_file", "upload_clipboard", "create_short_link", "list_bucket", "create_temporary_link", "get_thumbnail", "list_watched_folders", "pause_watching", "resume_watching",
         "capture_screenshot", "start_recording", "stop_recording", "get_recording", "read_text", "create_gallery", "create_share_page", "create_file_request", "get_stats",
-        "get_views", "check_bucket", "convert_to_gif",
+        "get_views", "get_comments", "set_comments", "check_bucket", "convert_to_gif",
       ],
     );
     for (const tool of tools) {
@@ -313,6 +321,8 @@ describe("tools/list", () => {
     assert.ok(replace.includes("replace_file") && !replace.includes("delete_upload"));
     const remove = await names(["--allow-delete"]);
     assert.ok(remove.includes("replace_file") && remove.includes("delete_upload"));
+    assert.ok(!replace.includes("delete_comment") && remove.includes("delete_comment"));
+    assert.ok(readOnly.includes("get_comments") && !readOnly.includes("set_comments"));
   });
 
   test("--root leaves out upload_clipboard", async () => {
@@ -398,6 +408,20 @@ describe("screen, pages and stats (docs/screen-recording.md part 4)", () => {
     assert.deepEqual((await toolResult("get_views", { id: UPLOAD_ID })).structuredContent, { views: 3, downloads: 2, firstViewedAt: null });
     const listed = (await mcp([{ id: 1, method: "tools/list" }], ["--read-only"])).replies.get(1)!.result.tools.map((tool: { name: string }) => tool.name);
     assert.ok(listed.includes("get_views"));
+  });
+
+  test("get_comments, set_comments and delete_comment (only with --allow-delete)", async () => {
+    const comments = (await toolResult("get_comments", { id: UPLOAD_ID })).structuredContent;
+    assert.equal(comments.turnstile, true);
+    assert.deepEqual(comments.reactions, { "👍": 2 });
+    assert.equal(comments.comments[0].id, 4);
+    assert.equal((await toolResult("set_comments", { id: UPLOAD_ID, enabled: false })).structuredContent.enabled, false);
+    assert.equal((await toolResult("set_comments", { id: UPLOAD_ID })).isError, true);
+    assert.equal((await toolResult("get_comments", { id: "nope" })).isError, true);
+    const { replies } = await mcp([callTool(1, "delete_comment", { id: UPLOAD_ID, commentId: 4 })]);
+    assert.equal(replies.get(1)!.error.code, -32602);
+    assert.deepEqual((await toolResult("delete_comment", { id: UPLOAD_ID, commentId: 4 }, ["--allow-delete"])).structuredContent, { ok: true });
+    assert.equal((await toolResult("delete_comment", { id: UPLOAD_ID, commentId: 0 }, ["--allow-delete"])).isError, true);
   });
 
   test("get_stats asks for the days", async () => {

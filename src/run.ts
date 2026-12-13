@@ -58,6 +58,8 @@ Usage:
   aktar link <upload> [options]      Make a link to an upload from history that stops after some downloads
                                      (--downloads) or on a date (--expires), with Aktar Edge
   aktar views <upload>               Views and downloads Aktar Edge counted for an upload (its ID or link)
+  aktar comments <upload> [options]  Reactions and comments on an upload's share page (Aktar Edge); --on or
+                                     --off turns them on or off, --delete <comment-id> deletes one
   aktar history [search]             List recent uploads; search takes Aktar's syntax (tag:bug is:starred
                                      in:design type:image dest:r2 after:2026-11-01 ...)
   aktar tag <upload> <tag>...        Tag an upload from history (its ID or link); untag removes tags
@@ -97,6 +99,10 @@ Link options:
       --expires <time>         The link works for 30m, 12h, 7d, 30d, 1y (a number alone is days) or until
                                the end of a date (YYYY-MM-DD); over 7 days needs Aktar Edge
 
+Comments options:
+      --on / --off             Turn comments and reactions on or off for the upload's share page
+      --delete <comment-id>    Delete a comment (its ID from aktar comments)
+
 Capture and record options:
       --display <n>            Display to capture or record (1 = the main one, the default)
       --window <title>         The first window whose title contains this text, instead of a display
@@ -120,7 +126,7 @@ MCP options:
                                directory, none when that's your home folder or the top of the disk)
       --read-only              Only offer tools that change nothing in a bucket (search, list, links, thumbnails)
       --allow-replace          Also offer replace_file, which overwrites files in a bucket
-      --allow-delete           Also offer delete_upload and replace_file
+      --allow-delete           Also offer delete_upload, delete_comment and replace_file
       --max-link-minutes <n>   Longest temporary link create_temporary_link makes (default ${DEFAULT_MAX_LINK_MINUTES}, at most
                                525600; over 10080, 7 days, only on destinations with Aktar Edge)
       --log <file>             Append each tool call to this file
@@ -185,6 +191,9 @@ export async function run(argv: string[], io: IO): Promise<number> {
         "max-mb": { type: "string" },
         days: { type: "string" },
         downloads: { type: "string" },
+        on: { type: "boolean" },
+        off: { type: "boolean" },
+        delete: { type: "string" },
         help: { type: "boolean", short: "h" },
         version: { type: "boolean", short: "v" },
       },
@@ -235,6 +244,8 @@ export async function run(argv: string[], io: IO): Promise<number> {
         return await views(args, options, io, out);
       case "link":
         return await link(args, options, io, out);
+      case "comments":
+        return await comments(args, options, io, out);
       case "tag":
       case "untag":
         return await tag(command, args, options, io, out);
@@ -312,6 +323,9 @@ type Options = {
   "max-link-minutes"?: string;
   log?: string;
   downloads?: string;
+  on?: boolean;
+  off?: boolean;
+  delete?: string;
   display?: string;
   window?: string;
   upload?: boolean;
@@ -860,6 +874,44 @@ export function linkSeconds(value: string, now: Date) {
   }
   if (now.getTime() + seconds * 1000 > new Date(2100, 11, 31, 23, 59, 59).getTime()) throw new UsageError("--expires can't go past 2100.");
   return seconds;
+}
+
+/** `aktar comments <upload>`: an upload's share page reactions and comments from Aktar Edge; --on, --off, --delete. */
+async function comments(args: string[], options: Options, io: IO, out: (t: string) => void) {
+  const usage = "aktar comments <upload-id|link> [--on | --off | --delete <comment-id>]";
+  if (args.length !== 1) throw new UsageError(`Pass one upload ID or link from aktar history: ${usage}.`);
+  const actions = [options.on, options.off, options.delete !== undefined].filter(Boolean).length;
+  if (actions > 1) throw new UsageError("Pass one of --on, --off and --delete.");
+  if (options.delete !== undefined && !/^\d+$/.test(options.delete.trim())) {
+    throw new UsageError("--delete needs a comment ID from aktar comments (a number).");
+  }
+  const aktar = await client(options, io);
+  const match = await libraryTarget(aktar, args[0], usage);
+  if (options.delete !== undefined) {
+    const deleted = await aktar.deleteComment(match.id, options.delete.trim());
+    out(options.json ? JSON.stringify(deleted, null, 2) : `Deleted comment ${options.delete.trim()}.`);
+    return EXIT.ok;
+  }
+  const answer = options.on || options.off ? await aktar.setComments(match.id, Boolean(options.on)) : await aktar.comments(match.id);
+  if (options.json) {
+    out(JSON.stringify(answer, null, 2));
+    return EXIT.ok;
+  }
+  out(plain(`${match.filename}  comments and reactions ${answer.enabled ? "on" : "off"}`));
+  out(answer.turnstile ? "Comments are checked by Turnstile." : "Comments are checked by rate limits only.");
+  const reactions = Object.entries(answer.reactions ?? {}).filter(([, n]) => n > 0);
+  out(reactions.length ? `Reactions: ${reactions.map(([emoji, n]) => `${emoji} ${n}`).join("  ")}` : "No reactions yet.");
+  const list = answer.comments ?? [];
+  if (list.length === 0) {
+    out("No comments yet.");
+    return EXIT.ok;
+  }
+  for (const comment of list) {
+    const when = String(comment.at).replace("T", " ").replace(/\.\d+/, "").replace("Z", " UTC");
+    out(plain(`${comment.id}  ${String(comment.name ?? "").trim() || "Anonymous"}  ${when}`));
+    for (const line of String(comment.body).split(/\r?\n/)) out(plain(`  ${line}`));
+  }
+  return EXIT.ok;
 }
 
 /** A search term's value, quoted when it has a space. */

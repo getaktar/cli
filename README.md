@@ -83,6 +83,7 @@ aktar gallery <id> <id>                     # one gallery page of uploads from h
 aktar request --title "Logos" --hours 48    # a link others upload files to
 aktar stats --days 7                        # uploads and bytes per destination
 aktar views 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1  # views and downloads counted by Aktar Edge
+aktar comments 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1 --on  # comments and reactions on its share page (Aktar Edge)
 aktar upload contract.pdf --downloads 1     # a one-time link (Aktar Edge); the file goes with the download
 aktar link 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1 --downloads 3  # a copy that stops after 3 downloads
 aktar link 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1 --expires 30d  # a private link for 30 days (over 7 needs Aktar Edge)
@@ -95,6 +96,8 @@ aktar short 0B6C2F8E-3D1A-4C55-9E2B-7A41D0C3E9F1  # a short link for an upload i
 Without `-d`, files go to the destination selected in Aktar's menu bar. Uploads show up in Aktar's history like any other.
 
 `--downloads <n>` (1 to 100) needs a destination with Aktar Edge: the link stops after that many downloads and the file is deleted with the last one. It skips the path template, share page and short link. `aktar link <upload> --downloads <n>` does the same for a file already uploaded, as a copy, and leaves the upload's own link working.
+
+`aktar comments <upload>` prints whether comments and reactions are on for the upload's share page (the gallery page for a gallery), whether Turnstile checks them or only rate limits, the reaction counts and the comments (ID, name, date, text). `--on` and `--off` turn them on and off, `--delete <comment-id>` deletes one. It needs Aktar Edge on the destination and a share page (`aktar page` makes one).
 
 `aktar link <upload> --expires <time>` prints a private link that works for `30m`, `12h`, `7d`, `30d`, `1y` (a number alone is days) or until the end of a date (`2027-03-31`). Up to 7 days it's a presigned URL; longer ones need Aktar Edge on the destination, which signs them.
 
@@ -230,8 +233,11 @@ Without a global install, use `"command": "npx", "args": ["-y", "@getaktar/cli",
 | `create_file_request` | A link others upload files to, until it expires (at most 7 days) or is full |
 | `get_stats` | Uploads and bytes in the last days, per destination |
 | `get_views` | Views and downloads of an upload, counted by Aktar Edge |
+| `get_comments` | Reactions and comments on an upload's share page, and whether they're on (Aktar Edge) |
+| `set_comments` | Turn comments and reactions on or off for an upload's share page (Aktar Edge) |
 | `check_bucket` | Check an S3 destination's bucket settings (read-only) |
 | `convert_to_gif` | Make a video upload into a GIF and upload it |
+| `delete_comment` | Delete a comment from an upload's share page (only with `--allow-delete`; Aktar Edge) |
 | `delete_upload` | Delete an upload from its storage (only with `--allow-delete`). Only uploads with `deletable` in `search_uploads` (not a custom uploader's without a deletion link, or one whose destination isn't on this device) |
 
 Uploading publishes a file, so keep an eye on what your agent sends. Your agent asks before calling a tool unless you allow it, and the server limits what it can reach:
@@ -241,7 +247,7 @@ Uploading publishes a file, so keep an eye on what your agent sends. Your agent 
 - `--read-only`: only the tools that change nothing (search, list, temporary links, thumbnails, reading text, stats). Screenshots and recordings are left out.
 - The screen tools capture whatever is on the screen. Their descriptions say so, so your agent asks first; Aktar notifies you of every screenshot and shows its indicator while recording, and it only answers full-access tokens for them.
 - `--allow-replace`: also offer `replace_file`, which overwrites files in a bucket. It's left out by default because the old contents are gone, like a delete.
-- `--allow-delete`: also offer `delete_upload` (and `replace_file`).
+- `--allow-delete`: also offer `delete_upload` and `delete_comment` (and `replace_file`).
 - `--max-link-minutes <n>`: let `create_temporary_link` make links that work for up to `n` minutes (default 60, at most 10080, 7 days).
 - `--log <file>`: append each tool call (time, tool, arguments, result) to a file only you can read, to see later what an agent did.
 
