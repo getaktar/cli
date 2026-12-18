@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-18
+
+### Changed
+
+- In a terminal, `aktar upload` starts with a line saying what goes where
+  (the file and its size, or the number of files and their total, and the
+  destination), shows a progress bar instead of a percentage, and marks a
+  failed file with `!` and its reason. `aktar replace` shows the same bar.
+  Scripts, pipes, `--json` and `NO_COLOR` get plain output as before, and
+  the links still go to stdout alone.
+- `aktar mcp` run by hand in a terminal says it's ready, on which port it
+  reaches Aktar and which tools it offers. Agents read it through pipes and
+  don't see this.
+
 ## [0.13.0] - 2026-12-18
 
 ### Added
