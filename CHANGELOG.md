@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `aktar upload --page` also makes the upload's share page and prints the
+  page's link; the MCP server's `upload_file` takes `sharePage`. With Aktar
+  for Mac 0.38.0 / Windows and Linux 0.32.0 and later, an HTML file (a
+  report from an AI agent, say) is shown on its share page as the page it
+  is, in a sandbox, instead of as its source.
+
 ## [0.13.1] - 2026-12-18
 
 ### Changed

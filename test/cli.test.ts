@@ -115,6 +115,8 @@ const server = http.createServer((req, res) => {
       const { downloads } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       return send(201, { url: `https://shots.example.com/aktar-limited/abcdefghijklmnopqrstuv/old.png#${downloads}` });
     }
+    if (req.method === "POST" && url.pathname === "/v1/uploads/U-a.png/share-page") return send(201, { sharePage: { url: "https://shots.example.com/2026/09/a.png.html" } });
+    if (req.method === "POST" && url.pathname === "/v1/uploads/U-b.png/share-page") return send(400, { error: "This destination can't hold pages." });
     if (req.method === "POST" && url.pathname === `/v1/uploads/${BUILD_ID}/limited-link`) return send(400, { error: "This destination has no Aktar Edge." });
     // E3: the app answers a long link through Edge, the same shape as a presigned one.
     if (req.method === "POST" && /^\/v1\/destinations\/D[12]\/links$/.test(url.pathname)) {
@@ -966,6 +968,24 @@ describe("Aktar Edge (docs/aktar-edge.md)", () => {
       assert.equal((await cli(["upload", path.join(dir, "a.png"), ...extra], loggedIn())).code, 2, extra.join(" "));
     }
     assert.equal((await cli(["upload", "--clipboard", "--downloads", "1"], loggedIn())).code, 2);
+  });
+
+  test("upload --page prints the share page's link, or the file's with the reason", async () => {
+    const file = path.join(dir, "a.png");
+    const result = await cli(["upload", file, "--page"], loggedIn());
+    assert.equal(result.code, 0);
+    assert.equal(result.out, "https://shots.example.com/2026/09/a.png.html\n");
+    const [json] = JSON.parse((await cli(["upload", file, "--page", "--json"], loggedIn())).out);
+    assert.equal(json.sharePageUrl, "https://shots.example.com/2026/09/a.png.html");
+    assert.equal(json.id, "U-a.png");
+    // The file is up all the same: its link is printed, and the exit code says something failed.
+    const failed = await cli(["upload", file, "--name", "b.png", "--page"], loggedIn());
+    assert.equal(failed.code, 1);
+    assert.match(failed.err, /share page couldn't be made.*can't hold pages/);
+    assert.match(failed.out, /b\.png\n$/);
+    for (const extra of [["--downloads", "2"], ["--short"], ["--format", "markdown"]]) {
+      assert.equal((await cli(["upload", file, "--page", ...extra], loggedIn())).code, 2, extra.join(" "));
+    }
   });
 
   test("link --downloads prints the limited link, or the app's reason", async () => {

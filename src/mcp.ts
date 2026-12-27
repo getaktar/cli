@@ -202,6 +202,11 @@ const TOOLS: Tool[] = [
           maximum: 100,
           description: "Make the link stop after this many downloads (1 = a one-time link) and delete the file with the last one. Only destinations with edge (Aktar Edge); not with folder, expires or short.",
         },
+        sharePage: {
+          type: "boolean",
+          description:
+            "true also makes a share page and returns its link as sharePageUrl: give people that link. Use it for an HTML file (a report, a chart, a mockup): the file's own link downloads it, the page shows it, safely sandboxed. The HTML must be self-contained: inline its CSS, JavaScript, fonts and data, because scripts and stylesheets from other sites (CDNs) don't load there (images from https do). At most 10 MB. Not with downloads. If sharePageError comes back instead, the file is uploaded but has no page.",
+        },
       },
       required: ["path"],
     },
@@ -216,6 +221,8 @@ const TOOLS: Tool[] = [
       if (downloads !== undefined && (folder !== undefined || expires || optionalBoolean(args, "short"))) {
         throw new ToolError("downloads can't be combined with folder, expires or short.");
       }
+      const wantsPage = optionalBoolean(args, "sharePage") === true;
+      if (wantsPage && downloads !== undefined) throw new ToolError("sharePage can't be combined with downloads.");
       const file = await readableFile(requiredString(args, "path"), context.options, context.env);
       try {
         const aktar = await context.client();
@@ -234,7 +241,12 @@ const TOOLS: Tool[] = [
           short: optionalBoolean(args, "short"),
           downloads,
         });
-        return json({ upload: uploaded });
+        if (!wantsPage) return json({ upload: uploaded });
+        try {
+          return json({ upload: uploaded, sharePageUrl: (await aktar.createSharePage(uploaded.id)).url });
+        } catch (error) {
+          return json({ upload: uploaded, sharePageError: (error as Error).message });
+        }
       } finally {
         await file.handle.close();
       }
@@ -566,7 +578,7 @@ const TOOLS: Tool[] = [
   {
     name: "create_share_page",
     title: "Make a share page",
-    description: "Return the link of an upload's share page (a page with a preview and a download button), making it when the upload has none and its destination can hold pages.",
+    description: "Return the link of an upload's share page (a page with a preview and a download button; an HTML file is shown as the page it is, sandboxed), making it when the upload has none and its destination can hold pages.",
     inputSchema: {
       type: "object",
       properties: { id: { type: "string", description: "The upload's ID from search_uploads." } },

@@ -91,6 +91,8 @@ Upload options:
       --no-short               Don't make a short link this time
       --qr                     Also print a QR code of each link
       --clipboard              Upload what's on the clipboard instead of files
+      --page                   Also make each upload's share page and print the page's link: an HTML
+                               report opens in the browser, other files get a preview and a download button
       --downloads <n>          Stop the link after 1 to 100 downloads and delete the file with the last one
                                (destinations with Aktar Edge; 1 makes a one-time link)
 
@@ -191,6 +193,7 @@ export async function run(argv: string[], io: IO): Promise<number> {
         "max-mb": { type: "string" },
         days: { type: "string" },
         downloads: { type: "string" },
+        page: { type: "boolean" },
         on: { type: "boolean" },
         off: { type: "boolean" },
         delete: { type: "string" },
@@ -323,6 +326,7 @@ type Options = {
   "max-link-minutes"?: string;
   log?: string;
   downloads?: string;
+  page?: boolean;
   on?: boolean;
   off?: boolean;
   delete?: string;
@@ -381,7 +385,10 @@ async function upload(files: string[], options: Options, io: IO, out: (t: string
     if (options.clipboard) throw new UsageError("--downloads only works with files.");
     if (options.folder !== undefined || expires) throw new UsageError("--downloads can't be combined with --folder or --expires.");
     if (short) throw new UsageError("Links with a download limit get no short link.");
+    if (options.page) throw new UsageError("Uploads with a download limit get no share page.");
   }
+  if (options.page && format !== "url") throw new UsageError("--page prints the page's link, so --format doesn't apply.");
+  if (options.page && short) throw new UsageError("--short makes a link to the file, so it can't be combined with --page.");
 
   // Check the files before uploading anything, so a typo doesn't leave half a batch uploaded.
   for (const file of files) {
@@ -401,9 +408,10 @@ async function upload(files: string[], options: Options, io: IO, out: (t: string
 
   if (options.clipboard) {
     const uploaded = await aktar.uploadClipboard({ destinationId, expires, short });
+    if (options.page) await addPage(aktar, uploaded);
     if (options.json) out(JSON.stringify([uploaded], null, 2));
     else show(uploaded, "clipboard", format, options, io, out, err);
-    return EXIT.ok;
+    return (uploaded as PagedUpload).sharePageError ? EXIT.failed : EXIT.ok;
   }
 
   const showProgress = !options.json && Boolean(io.stderr.isTTY);
@@ -430,6 +438,10 @@ async function upload(files: string[], options: Options, io: IO, out: (t: string
         onProgress: showProgress ? (fraction) => io.stderr.write(`\r${progressBar(fraction, paint)}  ${plain(path.basename(file))}`) : undefined,
       });
       if (showProgress) io.stderr.write("\r\u001b[2K");
+      if (options.page) {
+        await addPage(aktar, result);
+        if ((result as PagedUpload).sharePageError) failures += 1;
+      }
       uploaded.push(result);
       // Print as each one finishes, so a long batch shows links as it goes.
       if (!options.json) show(result, file, format, options, io, out, err);
@@ -518,8 +530,19 @@ function uploadName(wanted: string, file: string): string {
 }
 
 /** One upload in text mode: notes on stderr, so stdout stays just the links (and QR codes, if asked). */
+/** An upload made with `--page`: its share page's link, or why there's none. The file is up either way. */
+type PagedUpload = Upload & { sharePageUrl?: string; sharePageError?: string };
+
+async function addPage(aktar: Client, upload: PagedUpload) {
+  try {
+    upload.sharePageUrl = (await aktar.createSharePage(upload.id)).url;
+  } catch (error) {
+    upload.sharePageError = (error as Error).message;
+  }
+}
+
 function show(
-  upload: Upload,
+  upload: PagedUpload,
   label: string,
   format: OutputFormat,
   options: Options,
@@ -529,12 +552,21 @@ function show(
 ) {
   if (upload.reused) err(`aktar: ${label}: already uploaded, reused the existing link`);
   if (upload.shortLinkError) err(`aktar: ${label}: couldn't make a short link, printed the original link: ${plain(upload.shortLinkError)}`);
+  if (upload.sharePageError) err(`aktar: ${label}: uploaded, but its share page couldn't be made, printed the file's link: ${plain(upload.sharePageError)}`);
+  if (upload.sharePageUrl) {
+    out(plain(upload.sharePageUrl));
+    if (options.qr) printQR(upload.sharePageUrl, label, io, out, err);
+    return;
+  }
   // The app's formats already have the short link, when there's one. A custom one may span lines.
   out(plain(upload.formats?.[format] ?? upload.shortUrl ?? upload.url, { lines: true }));
-  if (!options.qr) return;
+  // Always the link itself: a phone can't open Markdown or HTML.
+  if (options.qr) printQR(upload.shortUrl ?? upload.url, label, io, out, err);
+}
+
+function printQR(link: string, label: string, io: IO, out: (t: string) => void, err: (t: string) => void) {
   try {
-    // Always the link itself: a phone can't open Markdown or HTML.
-    out(qrText(encodeQR(upload.shortUrl ?? upload.url), { color: useColor(io) }));
+    out(qrText(encodeQR(link), { color: useColor(io) }));
   } catch (error) {
     err(`aktar: ${label}: ${(error as Error).message}`);
   }

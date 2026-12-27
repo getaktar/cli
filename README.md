@@ -64,6 +64,7 @@ aktar upload --clipboard                    # the file or image on the clipboard
 aktar upload demo.mp4 --qr                  # the link and a QR code to open it on your phone
 aktar upload talk.pdf --short               # a short link from the destination's link shortener
 aktar upload photo.jpg --json               # full details as JSON
+aktar upload report.html --page             # its share page's link: the report opens in the browser
 
 aktar status                                # which Aktar and destination you're connected to
 aktar destinations                          # list destinations and their kind (* marks the selected one)
@@ -210,7 +211,7 @@ Without a global install, use `"command": "npx", "args": ["-y", "@getaktar/cli",
 
 | Tool | What it does |
 |---|---|
-| `upload_file` | Upload a file (destination, name, folder, expiry, short link, download limit with Aktar Edge optional) and return its link, Markdown and HTML |
+| `upload_file` | Upload a file (destination, name, folder, expiry, short link, download limit with Aktar Edge optional) and return its link, Markdown and HTML. `sharePage: true` also makes its share page, where an HTML report opens as a page |
 | `upload_clipboard` | Upload what's on the clipboard (left out with `--root`) |
 | `replace_file` | Write a new file over an upload or any file in a bucket, keeping its link (not for custom uploaders or Immich, or uploads whose destination isn't on this device; only with `--allow-replace` or `--allow-delete`; Mac 0.14.0 / Windows 0.7.0) |
 | `create_short_link` | A short link for an upload, from its destination's link shortener |
