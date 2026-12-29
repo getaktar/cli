@@ -22,7 +22,7 @@ import { configPath, loadConnection, parsePort, removeConnection, saveConnection
 import { DEFAULT_MAX_LINK_MINUTES, MAX_LINK_MINUTES, mcpRoots, serveMCP } from "./mcp.js";
 import { encodeQR, qrPNG, qrText } from "./qr.js";
 
-export const VERSION = "0.14.0";
+export const VERSION = "0.14.1";
 
 /** What `run` talks to, so tests can pass their own. */
 export type IO = {
