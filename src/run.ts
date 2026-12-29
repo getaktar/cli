@@ -17,6 +17,7 @@ import {
   type OutputFormat,
   type Upload,
 } from "./api.js";
+import { nameGroup, runInOrder } from "./batch.js";
 import { configPath, loadConnection, parsePort, removeConnection, saveConnection } from "./config.js";
 import { DEFAULT_MAX_LINK_MINUTES, MAX_LINK_MINUTES, mcpRoots, serveMCP } from "./mcp.js";
 import { encodeQR, qrPNG, qrText } from "./qr.js";
@@ -345,6 +346,9 @@ type Options = {
   days?: string;
 };
 
+/** As many as the apps upload at once themselves. */
+const UPLOADS_AT_ONCE = 3;
+
 class NotConnectedError extends AktarError {}
 
 async function client(options: Options, io: IO): Promise<Client> {
@@ -426,8 +430,19 @@ async function upload(files: string[], options: Options, io: IO, out: (t: string
   }
   const uploaded: Upload[] = [];
   let failures = 0;
-  for (const file of files) {
-    try {
+  // Several upload at once, but one bar is shown: the first file's that isn't done.
+  const fractions = new Map<number, number>();
+  let current = 0;
+  const showBar = () => {
+    const fraction = fractions.get(current);
+    if (showProgress && fraction !== undefined) io.stderr.write(`\r${progressBar(fraction, paint)}  ${plain(path.basename(files[current]))}`);
+  };
+  await runInOrder(files, {
+    limit: UPLOADS_AT_ONCE,
+    group: nameGroup,
+    // Can't reach Aktar at all: the rest would fail the same way.
+    isFatal: (error) => error instanceof AktarError && error.kind !== "request-failed" && error.kind !== "conflict",
+    work: async (file, index) => {
       const result = await aktar.uploadFile(file, {
         filename,
         destinationId,
@@ -435,25 +450,36 @@ async function upload(files: string[], options: Options, io: IO, out: (t: string
         expires,
         short,
         downloads,
-        onProgress: showProgress ? (fraction) => io.stderr.write(`\r${progressBar(fraction, paint)}  ${plain(path.basename(file))}`) : undefined,
+        onProgress: showProgress
+          ? (fraction) => {
+              fractions.set(index, fraction);
+              if (index === current) showBar();
+            }
+          : undefined,
       });
+      if (options.page) await addPage(aktar, result);
+      return result;
+    },
+    // Printed in the order given, each as soon as the ones before it are done.
+    done: (outcome, file, index) => {
       if (showProgress) io.stderr.write("\r\u001b[2K");
-      if (options.page) {
-        await addPage(aktar, result);
-        if ((result as PagedUpload).sharePageError) failures += 1;
+      if ("result" in outcome) {
+        if ((outcome.result as PagedUpload).sharePageError) failures += 1;
+        uploaded.push(outcome.result);
+        if (!options.json) show(outcome.result, file, format, options, io, out, err);
+      } else {
+        failures += 1;
+        const message = plain((outcome.error as Error).message);
+        if (showProgress) io.stderr.write(`${paint.warn("!")} ${plain(path.basename(file))}  ${paint.dim(message)}\n`);
+        else err(`aktar: ${file}: ${message}`);
       }
-      uploaded.push(result);
-      // Print as each one finishes, so a long batch shows links as it goes.
-      if (!options.json) show(result, file, format, options, io, out, err);
-    } catch (error) {
-      if (showProgress) io.stderr.write("\r\u001b[2K");
-      // Can't reach Aktar at all: the rest would fail the same way.
-      if (error instanceof AktarError && error.kind !== "request-failed" && error.kind !== "conflict") throw error;
-      failures += 1;
-      if (showProgress) io.stderr.write(`${paint.warn("!")} ${plain(path.basename(file))}  ${paint.dim(plain((error as Error).message))}\n`);
-      else err(`aktar: ${file}: ${plain((error as Error).message)}`);
-    }
-  }
+      current = index + 1;
+      showBar();
+    },
+  }).catch((error: unknown) => {
+    if (showProgress) io.stderr.write("\r\u001b[2K");
+    throw error;
+  });
   if (options.json) out(JSON.stringify(uploaded, null, 2));
   return failures > 0 ? EXIT.failed : EXIT.ok;
 }

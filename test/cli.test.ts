@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
-import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -8,6 +8,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, describe, test } from "node:test";
 import { aDestinationKind, aKindName, capabilitiesOf, isDeletable, supports, tokenId } from "../src/api.js";
+import { nameGroup } from "../src/batch.js";
 import { linkSeconds, painter, progressBar, run, screenshotName, VERSION, type IO } from "../src/run.js";
 
 // A stand-in for Aktar's local API: the same routes, auth and error shapes.
@@ -75,6 +76,9 @@ function uploadFor(filename: string, destinationId = "D1") {
 function hello(nonce: string | null, token = TOKEN) {
   return { app: "Aktar", proof: createHmac("sha256", token).update(`aktar-hello-v1:${nonce}`).digest("hex") };
 }
+
+/** Uploads of slow-*.png the stand-in has at the moment, and the most it had. */
+const atOnce = { now: [] as string[], most: 0, sameName: false };
 
 const server = http.createServer((req, res) => {
   const send = (status: number, body: unknown) => {
@@ -159,6 +163,19 @@ const server = http.createServer((req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/v1/uploads") {
       const filename = url.searchParams.get("filename") ?? "";
+      if (filename.startsWith("slow")) {
+        // slow-<ms>.png answers after that long.
+        const started = Number(/\d+/.exec(filename)?.[0]);
+        atOnce.now.push(filename);
+        atOnce.most = Math.max(atOnce.most, atOnce.now.length);
+        if (atOnce.now.filter((name) => name === filename).length > 1) atOnce.sameName = true;
+        setTimeout(() => {
+          atOnce.now.splice(atOnce.now.indexOf(filename), 1);
+          send(201, { upload: { ...uploadFor(filename, "D1"), reused: false } });
+        }, started);
+        return;
+      }
+      if (filename === "locked.png") return send(401, { error: "Missing or invalid API token." });
       if (filename === "broken.png") return send(502, { error: "The bucket said no." });
 
       const upload = uploadFor(filename, url.searchParams.get("destinationId") ?? "D1");
@@ -229,9 +246,9 @@ before(async () => {
 after(() => server.close());
 
 /** Runs the CLI with its own config folder and captures what it prints. */
-async function cli(args: string[], env: NodeJS.ProcessEnv = {}, stdinText?: string, tty = false) {
+async function cli(args: string[], env: NodeJS.ProcessEnv = {}, stdinText?: string, tty = false, errTTY = false) {
   const stdout = Object.assign(new PassThrough(), { isTTY: tty });
-  const stderr = new PassThrough();
+  const stderr = Object.assign(new PassThrough(), { isTTY: errTTY });
   const stdin = new PassThrough();
   let outText = "";
   let errText = "";
@@ -283,6 +300,72 @@ describe("upload", () => {
     assert.equal(result.code, 1);
     assert.equal(result.out, "https://shots.example.com/2026/09/a.png\n");
     assert.match(result.err, /broken\.png: The bucket said no\./);
+  });
+
+  describe("several files", () => {
+    const link = (name: string) => `https://shots.example.com/2026/09/${name}\n`;
+    async function make(...names: string[]) {
+      const files = names.map((name) => path.join(dir, name));
+      for (const file of files) {
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, "abc");
+      }
+      Object.assign(atOnce, { now: [], most: 0, sameName: false });
+      received.length = 0;
+      return files;
+    }
+
+    test("three at a time, links in the order given", async () => {
+      const names = ["slow-200.png", "slow-20.png", "slow-120.png", "slow-10.png", "slow-60.png", "slow-5.png"];
+      const files = await make(...names);
+      const result = await cli(["upload", ...files], loggedIn());
+      assert.equal(result.code, 0);
+      assert.equal(result.out, names.map(link).join(""));
+      assert.equal(atOnce.most, 3);
+      const json = await cli(["upload", ...files, "--json"], loggedIn());
+      assert.deepEqual(JSON.parse(json.out).map((upload: { filename: string }) => upload.filename), names);
+    });
+
+    test("a failed file is reported in its place", async () => {
+      const [slow, quick] = await make("slow-80.png", "slow-10.png");
+      const result = await cli(["upload", slow, path.join(dir, "broken.png"), quick], loggedIn());
+      assert.equal(result.code, 1);
+      assert.equal(result.out, link("slow-80.png") + link("slow-10.png"));
+      assert.equal(result.err, `aktar: ${path.join(dir, "broken.png")}: The bucket said no.\n`);
+    });
+
+    test("files with the same name wait for each other", async () => {
+      const files = await make("one/slow-40.png", "two/slow-40.png", "three/slow-40.png", "slow-30.png");
+      const result = await cli(["upload", ...files, "--folder", "docs"], loggedIn());
+      assert.equal(result.code, 0);
+      assert.equal(result.out, link("slow-40.png").repeat(3) + link("slow-30.png"));
+      assert.equal(atOnce.sameName, false);
+      assert.equal(atOnce.most, 2);
+    });
+
+    test("stops when Aktar refuses the token, after printing what did go up", async () => {
+      const files = await make("slow-30.png", "locked.png", "slow-60.png", "slow-1.png", "slow-2.png");
+      const result = await cli(["upload", ...files], loggedIn());
+      assert.notEqual(result.code, 0);
+      assert.notEqual(result.code, 1);
+      assert.equal(result.out, link("slow-30.png") + link("slow-60.png"));
+      assert.equal(received.filter((request) => request.url.startsWith("/v1/uploads?")).length, 3);
+    });
+
+    test("one progress bar in a terminal: the first file's that isn't done", async () => {
+      const files = await make("slow-90.png", "slow-10.png");
+      const { err } = await cli(["upload", ...files], loggedIn(), undefined, false, true);
+      const names = [...err.matchAll(/slow-\d+\.png/g)].map(([name]) => name);
+      assert.ok(names.includes("slow-90.png"));
+      assert.equal(names.lastIndexOf("slow-90.png") < names.indexOf("slow-10.png"), true);
+      assert.ok(err.endsWith("\r\u001b[2K"));
+    });
+
+    test("names that may become the same", () => {
+      assert.equal(nameGroup("/a/Shot 2.PNG"), nameGroup("/b/shot.jpg"));
+      assert.equal(nameGroup("shot 2 3.png"), "shot");
+      assert.notEqual(nameGroup("shot-2.png"), nameGroup("shot.png"));
+    });
   });
 
   test("--expires is refused for a WebDAV destination before anything is sent", async () => {

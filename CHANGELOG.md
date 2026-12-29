@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `aktar upload` with several files uploads three at a time, so a batch
+  finishes much sooner. The links are still printed in the order you gave.
+
 ## [0.14.0] - 2026-12-27
 
 ### Added
